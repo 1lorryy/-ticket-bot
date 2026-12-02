@@ -4,7 +4,15 @@ const {
   PermissionFlagsBits,
   ChannelType
 } = require("discord.js");
-const { getGuildConfig, setGuildConfig, addGuildStaffRole } = require("./guildConfig");
+const { BOT_NAME, PREFIX } = require("./config");
+const {
+  getGuildConfig,
+  setGuildConfig,
+  addGuildStaffRole,
+  removeGuildStaffRole
+} = require("./guildConfig");
+
+const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
 function hasSetupPermission(member) {
   if (!member) return false;
@@ -19,37 +27,90 @@ function extractNumberFromText(str) {
   return match ? parseInt(match[1], 10) : null;
 }
 
+function resolveGuildPrefix(cfg) {
+  return cfg?.prefix || PREFIX || "?";
+}
+
+async function sendConfigAuditLog(guild, cfg, actor, summaryText) {
+  if (!guild || !cfg) return;
+  const logChannelId = cfg.logsChannelId || cfg.modLogChannelId || cfg.vouchLogChannelId;
+  if (!logChannelId) return;
+
+  const logChannel =
+    guild.channels.cache.get(logChannelId) ||
+    (await guild.channels.fetch(logChannelId).catch(() => null));
+  if (!logChannel || !logChannel.isTextBased()) return;
+
+  const embed = new EmbedBuilder()
+    .setTitle("⚙️ Server Configuration Updated")
+    .setColor(0x0093d5)
+    .setDescription(summaryText)
+    .addFields(
+      {
+        name: "Updated By",
+        value: actor ? `${actor} (\`${actor.id}\`)` : "System",
+        inline: true
+      },
+      {
+        name: "Server Prefix",
+        value: `\`${resolveGuildPrefix(cfg)}\``,
+        inline: true
+      }
+    )
+    .setFooter({ text: `${ACTIVE_BOT_NAME} • Audit Log` })
+    .setTimestamp();
+
+  await logChannel.send({ embeds: [embed] }).catch(() => null);
+}
+
 function formatConfigEmbed(guild, cfg) {
   const fmtChannel = (id) => (id ? `<#${id}>` : "*Not set (auto/optional)*");
   const fmtRole = (id) => (id ? `<@&${id}>` : "*Not set*");
   const fmtRoles = (arr) =>
     Array.isArray(arr) && arr.length ? arr.map((id) => `<@&${id}>`).join(", ") : "*Not set*";
+  const prefix = resolveGuildPrefix(cfg);
 
   return new EmbedBuilder()
-    .setTitle(`⚙️ Ticket Setup — ${guild.name}`)
-    .setColor(0x5865f2)
+    .setTitle(`⚙️ ${ACTIVE_BOT_NAME} — Server Setup (${guild.name})`)
+    .setColor(0x0093d5)
     .setDescription(
-      "Saved automatically per server and preserved across restarts.\n\n" +
-      `**Staff Roles:** ${fmtRoles(cfg.staffRoleIds)}\n` +
-      `**Ping Role:** ${fmtRole(cfg.pingRoleId)}\n` +
-      `**Hoster Role (Claims only):** ${fmtRole(cfg.hosterRoleId)}\n` +
-      `**Logs Channel:** ${fmtChannel(cfg.logsChannelId)}\n` +
-      `**Vouch Channel:** ${fmtChannel(cfg.vouchChannelId)}\n` +
-      `**Vouch Counter:** \`${cfg.vouchCount ?? 0}\` (last renamed at \`${cfg.lastRenamedVouchCount ?? 0}\`)\n\n` +
-      "**Ticket Categories**\n" +
-      `• Support: ${fmtChannel(cfg.categories?.support)}\n` +
-      `• Claims: ${fmtChannel(cfg.categories?.claim)}\n` +
-      `• Purchases: ${fmtChannel(cfg.categories?.purchases)}`
+      "Saved automatically per server and preserved across restarts and redeploys.\n\n" +
+        `**Prefix:** \`${prefix}\`\n` +
+        `**Staff Roles:** ${fmtRoles(cfg.staffRoleIds)}\n` +
+        `**Ping Role:** ${fmtRole(cfg.pingRoleId)}\n` +
+        `**Hoster Role (Claims only):** ${fmtRole(cfg.hosterRoleId)}\n` +
+        `**Vouch Role:** ${fmtRole(cfg.vouchRoleId)}\n` +
+        `**Ticket / General Logs:** ${fmtChannel(cfg.logsChannelId)}\n` +
+        `**Vouch Logs:** ${fmtChannel(cfg.vouchLogChannelId)}\n` +
+        `**Mod / Audit Logs:** ${fmtChannel(cfg.modLogChannelId)}\n` +
+        `**Vouch Channel:** ${fmtChannel(cfg.vouchChannelId)}\n` +
+        `**Vouch Counter:** \`${cfg.vouchCount ?? 0}\` (last renamed at \`${cfg.lastRenamedVouchCount ?? 0}\`)\n\n` +
+        "**Ticket Categories**\n" +
+        `• Support: ${fmtChannel(cfg.categories?.support)}\n` +
+        `• Claims: ${fmtChannel(cfg.categories?.claim)}\n` +
+        `• Purchases: ${fmtChannel(cfg.categories?.purchases)}`
     )
+    .setFooter({ text: `${ACTIVE_BOT_NAME} • Isolated Per-Server Config` })
     .setTimestamp();
 }
 
 const ticketSetupSlashCommand = new SlashCommandBuilder()
   .setName("ticketsetup")
-  .setDescription("Configure ticket roles, categories, logs, and vouch counter for this server")
+  .setDescription("Configure roles, prefix, categories, vouches, and logs for this server")
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((sub) =>
-    sub.setName("view").setDescription("View current ticket configuration for this server")
+    sub.setName("view").setDescription("View current configuration for this server")
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("prefix")
+      .setDescription("Set the text command prefix for this server")
+      .addStringOption((opt) =>
+        opt
+          .setName("value")
+          .setDescription("New prefix (1–6 characters, e.g. ? or !)")
+          .setRequired(true)
+      )
   )
   .addSubcommand((sub) =>
     sub
@@ -57,6 +118,14 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
       .setDescription("Add a staff role that can manage tickets")
       .addRoleOption((opt) =>
         opt.setName("role").setDescription("Staff role").setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("removestaff")
+      .setDescription("Remove a role from ticket staff roles")
+      .addRoleOption((opt) =>
+        opt.setName("role").setDescription("Staff role to remove").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
@@ -77,12 +146,44 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   )
   .addSubcommand((sub) =>
     sub
+      .setName("vouchrole")
+      .setDescription("Set an optional role for vouch/verifier permissions")
+      .addRoleOption((opt) =>
+        opt.setName("role").setDescription("Vouch role").setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
       .setName("logs")
-      .setDescription("Set the ticket transcript & action logs channel")
+      .setDescription("Set the ticket / general logs channel")
       .addChannelOption((opt) =>
         opt
           .setName("channel")
           .setDescription("Logs text channel")
+          .addChannelTypes(ChannelType.GuildText)
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("vouchlog")
+      .setDescription("Set the vouch audit log channel")
+      .addChannelOption((opt) =>
+        opt
+          .setName("channel")
+          .setDescription("Vouch log text channel")
+          .addChannelTypes(ChannelType.GuildText)
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("modlog")
+      .setDescription("Set the moderation / config audit log channel")
+      .addChannelOption((opt) =>
+        opt
+          .setName("channel")
+          .setDescription("Mod log text channel")
           .addChannelTypes(ChannelType.GuildText)
           .setRequired(true)
       )
@@ -130,7 +231,7 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   );
 
 async function handleTicketSetupSlash(interaction) {
-  const { guild, member } = interaction;
+  const { guild, member, user } = interaction;
   if (!hasSetupPermission(member)) {
     return interaction.reply({
       content: "❌ You need **Manage Server** or **Administrator** to use `/ticketsetup`.",
@@ -145,11 +246,40 @@ async function handleTicketSetupSlash(interaction) {
     return interaction.reply({ embeds: [formatConfigEmbed(guild, cfg)], ephemeral: true });
   }
 
+  if (sub === "prefix") {
+    const raw = interaction.options.getString("value", true).trim();
+    if (!raw || raw.length > 6 || /\s/.test(raw)) {
+      return interaction.reply({
+        content: "❌ Prefix must be 1–6 characters with no spaces.",
+        ephemeral: true
+      });
+    }
+    const updated = setGuildConfig(guild.id, { prefix: raw });
+    await sendConfigAuditLog(guild, updated, user, `Prefix changed to \`${raw}\`.`);
+    return interaction.reply({
+      content: `✅ Server prefix set to \`${raw}\`.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
   if (sub === "staff") {
     const role = interaction.options.getRole("role", true);
     const updated = addGuildStaffRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, user, `Added staff role ${role} (\`${role.id}\`).`);
     return interaction.reply({
       content: `✅ Added ${role} to ticket staff roles.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "removestaff") {
+    const role = interaction.options.getRole("role", true);
+    const updated = removeGuildStaffRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, user, `Removed staff role ${role} (\`${role.id}\`).`);
+    return interaction.reply({
+      content: `✅ Removed ${role} from ticket staff roles.`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -158,6 +288,7 @@ async function handleTicketSetupSlash(interaction) {
   if (sub === "pingrole") {
     const role = interaction.options.getRole("role", true);
     const updated = setGuildConfig(guild.id, { pingRoleId: role.id });
+    await sendConfigAuditLog(guild, updated, user, `Set ticket ping role to ${role} (\`${role.id}\`).`);
     return interaction.reply({
       content: `✅ Set ticket ping role to ${role}.`,
       embeds: [formatConfigEmbed(guild, updated)],
@@ -168,8 +299,25 @@ async function handleTicketSetupSlash(interaction) {
   if (sub === "hoster") {
     const role = interaction.options.getRole("role", true);
     const updated = setGuildConfig(guild.id, { hosterRoleId: role.id });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      user,
+      `Set Hoster role to ${role} (\`${role.id}\`) for Claim tickets.`
+    );
     return interaction.reply({
       content: `✅ Set Hoster role to ${role} (scoped strictly to Claim tickets).`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "vouchrole") {
+    const role = interaction.options.getRole("role", true);
+    const updated = setGuildConfig(guild.id, { vouchRoleId: role.id });
+    await sendConfigAuditLog(guild, updated, user, `Set vouch role to ${role} (\`${role.id}\`).`);
+    return interaction.reply({
+      content: `✅ Set vouch role to ${role}.`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -178,8 +326,31 @@ async function handleTicketSetupSlash(interaction) {
   if (sub === "logs") {
     const ch = interaction.options.getChannel("channel", true);
     const updated = setGuildConfig(guild.id, { logsChannelId: ch.id });
+    await sendConfigAuditLog(guild, updated, user, `Set ticket/general logs channel to ${ch}.`);
     return interaction.reply({
-      content: `✅ Set ticket logs channel to ${ch}.`,
+      content: `✅ Set ticket/general logs channel to ${ch}.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "vouchlog") {
+    const ch = interaction.options.getChannel("channel", true);
+    const updated = setGuildConfig(guild.id, { vouchLogChannelId: ch.id });
+    await sendConfigAuditLog(guild, updated, user, `Set vouch log channel to ${ch}.`);
+    return interaction.reply({
+      content: `✅ Set vouch log channel to ${ch}.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "modlog") {
+    const ch = interaction.options.getChannel("channel", true);
+    const updated = setGuildConfig(guild.id, { modLogChannelId: ch.id });
+    await sendConfigAuditLog(guild, updated, user, `Set mod/audit log channel to ${ch}.`);
+    return interaction.reply({
+      content: `✅ Set mod/audit log channel to ${ch}.`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -191,6 +362,12 @@ async function handleTicketSetupSlash(interaction) {
     const updated = setGuildConfig(guild.id, {
       categories: { [type]: cat.id }
     });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      user,
+      `Set **${type}** ticket category to **${cat.name}** (\`${cat.id}\`).`
+    );
     return interaction.reply({
       content: `✅ Set **${type}** ticket category to **${cat.name}**.`,
       embeds: [formatConfigEmbed(guild, updated)],
@@ -211,6 +388,12 @@ async function handleTicketSetupSlash(interaction) {
       vouchCount: detectedCount,
       lastRenamedVouchCount: detectedCount
     });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      user,
+      `Set vouch channel to ${ch} with count **${detectedCount}**.`
+    );
 
     return interaction.reply({
       content: `✅ Vouch channel set to ${ch} with starting count **${detectedCount}**.`,
@@ -221,59 +404,148 @@ async function handleTicketSetupSlash(interaction) {
 }
 
 async function handleTicketSetupPrefix(message, args) {
-  const { guild, member, channel } = message;
+  const { guild, member, channel, author } = message;
   if (!guild) return false;
 
   if (!hasSetupPermission(member)) {
-    await message.reply("❌ You need **Manage Server** or **Administrator** to use `?tsetup`.");
+    await message.reply("❌ You need **Manage Server** or **Administrator** to use setup commands.");
     return true;
   }
 
   const sub = (args[0] || "view").toLowerCase();
   const cfg = getGuildConfig(guild.id);
+  const p = resolveGuildPrefix(cfg);
 
   if (sub === "view") {
     await message.reply({ embeds: [formatConfigEmbed(guild, cfg)] });
     return true;
   }
 
+  if (sub === "prefix") {
+    const raw = (args[1] || "").trim();
+    if (!raw || raw.length > 6 || /\s/.test(raw)) {
+      await message.reply(`❌ Usage: \`${p}tsetup prefix <1-6 chars>\``);
+      return true;
+    }
+    const updated = setGuildConfig(guild.id, { prefix: raw });
+    await sendConfigAuditLog(guild, updated, author, `Prefix changed to \`${raw}\`.`);
+    await message.reply({
+      content: `✅ Server prefix set to \`${raw}\`.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
   if (sub === "staff") {
     const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
     if (!role) {
-      await message.reply("❌ Usage: `?tsetup staff @Role`");
+      await message.reply(`❌ Usage: \`${p}tsetup staff @Role\``);
       return true;
     }
     const updated = addGuildStaffRole(guild.id, role.id);
-    await message.reply({ content: `✅ Added ${role} as ticket staff.`, embeds: [formatConfigEmbed(guild, updated)] });
+    await sendConfigAuditLog(guild, updated, author, `Added staff role ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Added ${role} as ticket staff.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "removestaff") {
+    const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
+    if (!role) {
+      await message.reply(`❌ Usage: \`${p}tsetup removestaff @Role\``);
+      return true;
+    }
+    const updated = removeGuildStaffRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, author, `Removed staff role ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Removed ${role} from ticket staff roles.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
     return true;
   }
 
   if (sub === "pingrole") {
     const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
     if (!role) {
-      await message.reply("❌ Usage: `?tsetup pingrole @Role`");
+      await message.reply(`❌ Usage: \`${p}tsetup pingrole @Role\``);
       return true;
     }
     const updated = setGuildConfig(guild.id, { pingRoleId: role.id });
-    await message.reply({ content: `✅ Set ticket ping role to ${role}.`, embeds: [formatConfigEmbed(guild, updated)] });
+    await sendConfigAuditLog(guild, updated, author, `Set ticket ping role to ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Set ticket ping role to ${role}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
     return true;
   }
 
   if (sub === "hoster") {
     const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
     if (!role) {
-      await message.reply("❌ Usage: `?tsetup hoster @Role`");
+      await message.reply(`❌ Usage: \`${p}tsetup hoster @Role\``);
       return true;
     }
     const updated = setGuildConfig(guild.id, { hosterRoleId: role.id });
-    await message.reply({ content: `✅ Set Hoster role to ${role}.`, embeds: [formatConfigEmbed(guild, updated)] });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      author,
+      `Set Hoster role to ${role} (\`${role.id}\`) for Claim tickets.`
+    );
+    await message.reply({
+      content: `✅ Set Hoster role to ${role}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "vouchrole") {
+    const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
+    if (!role) {
+      await message.reply(`❌ Usage: \`${p}tsetup vouchrole @Role\``);
+      return true;
+    }
+    const updated = setGuildConfig(guild.id, { vouchRoleId: role.id });
+    await sendConfigAuditLog(guild, updated, author, `Set vouch role to ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Set vouch role to ${role}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
     return true;
   }
 
   if (sub === "logs") {
     const ch = message.mentions.channels.first() || guild.channels.cache.get(args[1]) || channel;
     const updated = setGuildConfig(guild.id, { logsChannelId: ch.id });
-    await message.reply({ content: `✅ Set ticket logs channel to ${ch}.`, embeds: [formatConfigEmbed(guild, updated)] });
+    await sendConfigAuditLog(guild, updated, author, `Set ticket/general logs channel to ${ch}.`);
+    await message.reply({
+      content: `✅ Set ticket logs channel to ${ch}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "vouchlog") {
+    const ch = message.mentions.channels.first() || guild.channels.cache.get(args[1]) || channel;
+    const updated = setGuildConfig(guild.id, { vouchLogChannelId: ch.id });
+    await sendConfigAuditLog(guild, updated, author, `Set vouch log channel to ${ch}.`);
+    await message.reply({
+      content: `✅ Set vouch log channel to ${ch}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "modlog") {
+    const ch = message.mentions.channels.first() || guild.channels.cache.get(args[1]) || channel;
+    const updated = setGuildConfig(guild.id, { modLogChannelId: ch.id });
+    await sendConfigAuditLog(guild, updated, author, `Set mod/audit log channel to ${ch}.`);
+    await message.reply({
+      content: `✅ Set mod/audit log channel to ${ch}.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
     return true;
   }
 
@@ -282,11 +554,20 @@ async function handleTicketSetupPrefix(message, args) {
     const catId = args[2]?.replace(/[<#>]/g, "");
     const cat = guild.channels.cache.get(catId);
     if (!["support", "claim", "purchases"].includes(type) || !cat || cat.type !== ChannelType.GuildCategory) {
-      await message.reply("❌ Usage: `?tsetup category <support|claim|purchases> <categoryId>`");
+      await message.reply(`❌ Usage: \`${p}tsetup category <support|claim|purchases> <categoryId>\``);
       return true;
     }
     const updated = setGuildConfig(guild.id, { categories: { [type]: cat.id } });
-    await message.reply({ content: `✅ Set **${type}** category to **${cat.name}**.`, embeds: [formatConfigEmbed(guild, updated)] });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      author,
+      `Set **${type}** category to **${cat.name}** (\`${cat.id}\`).`
+    );
+    await message.reply({
+      content: `✅ Set **${type}** category to **${cat.name}**.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
     return true;
   }
 
@@ -302,6 +583,12 @@ async function handleTicketSetupPrefix(message, args) {
       vouchCount: count,
       lastRenamedVouchCount: count
     });
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      author,
+      `Set vouch channel to ${ch} with count **${count}**.`
+    );
     await message.reply({
       content: `✅ Vouch channel set to ${ch} with count **${count}**.`,
       embeds: [formatConfigEmbed(guild, updated)]
@@ -310,7 +597,7 @@ async function handleTicketSetupPrefix(message, args) {
   }
 
   await message.reply(
-    "ℹ️ Commands: `?tsetup view`, `?tsetup staff @Role`, `?tsetup pingrole @Role`, `?tsetup hoster @Role`, `?tsetup logs [#channel]`, `?tsetup category <support|claim|purchases> <categoryId>`, `?tsetup vouch [#channel] [count]`"
+    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup vouchrole @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouchlog [#channel]\`, \`${p}tsetup modlog [#channel]\`, \`${p}tsetup category <support|claim|purchases> <categoryId>\`, \`${p}tsetup vouch [#channel] [count]\``
   );
   return true;
 }
