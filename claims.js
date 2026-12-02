@@ -7,6 +7,48 @@ const {
 const { VOUCH_CHANNEL_ID, ticketStore, saveTickets } = require("./config");
 const { resolveOpenerId } = require("./permissions");
 
+let guildConfig = null;
+try {
+  guildConfig = require("./guildConfig");
+} catch (_) {
+  // Optional fallback if guildConfig is initialized later
+}
+
+const BOT_NAME = process.env.BOT_NAME || "World Health Organisation";
+
+function resolveGuildVouchChannelId(guildId) {
+  if (guildId && guildConfig) {
+    const cfg =
+      typeof guildConfig.getGuildConfig === "function"
+        ? guildConfig.getGuildConfig(guildId)
+        : null;
+    if (cfg?.vouchChannelId) return cfg.vouchChannelId;
+  }
+  return VOUCH_CHANNEL_ID || null;
+}
+
+function resolveGuildLogChannelId(guildId) {
+  if (guildId && guildConfig) {
+    const cfg =
+      typeof guildConfig.getGuildConfig === "function"
+        ? guildConfig.getGuildConfig(guildId)
+        : null;
+    return cfg?.ticketLogChannelId || cfg?.logChannelId || null;
+  }
+  return null;
+}
+
+async function sendClaimAuditLog(guild, embed) {
+  if (!guild) return;
+  const logChannelId = resolveGuildLogChannelId(guild.id);
+  if (!logChannelId) return;
+
+  const logChannel = await guild.channels.fetch(logChannelId).catch(() => null);
+  if (logChannel && logChannel.isTextBased()) {
+    await logChannel.send({ embeds: [embed] }).catch(() => null);
+  }
+}
+
 function buildClaimRow(claimedById, viewerId = null) {
   if (!claimedById) {
     return new ActionRowBuilder().addComponents(
@@ -74,28 +116,50 @@ async function claimTicket({ channel, guild, user }) {
   if (existing.claimedById && existing.claimedById !== user.id) {
     return {
       ok: false,
-      error: `❌ This ticket is already claimed by <@${existing.claimedById}>. Only they can unclaim it.`
+      error: `❌ This ticket is already claimed by <@${existing.claimedById}>. Only they (or an administrator) can unclaim it.`
     };
   }
 
+  existing.guildId = guild.id;
   existing.claimedById = user.id;
   existing.claimedByTag = user.username || user.tag;
+  existing.claimedAt = Date.now();
   ticketStore.tickets[channel.id] = existing;
   saveTickets();
 
   await syncClaimMessageButton(channel, user.id);
 
   const claimEmbed = new EmbedBuilder()
-    .setTitle("Claimed Ticket")
+    .setTitle("🙋 Ticket Claimed")
     .setColor(0x23a559)
-    .setDescription(`Your ticket will be handled by ${user}`)
+    .setDescription(`Your ticket will be handled by ${user}.`)
+    .setFooter({ text: BOT_NAME })
     .setTimestamp();
+
+  const auditEmbed = new EmbedBuilder()
+    .setTitle("📋 Ticket Claimed")
+    .setColor(0x23a559)
+    .addFields(
+      { name: "Channel", value: `${channel} (\`${channel.name}\`)`, inline: true },
+      { name: "Claimed By", value: `${user} (\`${user.id}\`)`, inline: true },
+      {
+        name: "Ticket Opener",
+        value: existing.openerId ? `<@${existing.openerId}>` : "Unknown",
+        inline: true
+      }
+    )
+    .setFooter({ text: `${BOT_NAME} • Audit Log` })
+    .setTimestamp();
+
+  await sendClaimAuditLog(guild, auditEmbed);
 
   return { ok: true, embed: claimEmbed };
 }
 
-async function unclaimTicket({ channel, user }) {
+async function unclaimTicket({ channel, guild, user, force = false }) {
+  const targetGuild = guild || channel?.guild;
   const existing = ticketStore.tickets[channel.id] || {};
+
   if (!existing.claimedById) {
     await syncClaimMessageButton(channel, null);
     return {
@@ -104,19 +168,35 @@ async function unclaimTicket({ channel, user }) {
     };
   }
 
-  if (existing.claimedById !== user.id) {
+  const previousClaimerId = existing.claimedById;
+
+  if (previousClaimerId !== user.id && !force) {
     return {
       ok: false,
-      error: `❌ Only <@${existing.claimedById}> can unclaim this ticket.`
+      error: `❌ Only <@${previousClaimerId}> can unclaim this ticket.`
     };
   }
 
   existing.claimedById = null;
   existing.claimedByTag = null;
+  existing.claimedAt = null;
   ticketStore.tickets[channel.id] = existing;
   saveTickets();
 
   await syncClaimMessageButton(channel, null);
+
+  const auditEmbed = new EmbedBuilder()
+    .setTitle("🔓 Ticket Unclaimed")
+    .setColor(0xf59e0b)
+    .addFields(
+      { name: "Channel", value: `${channel} (\`${channel.name}\`)`, inline: true },
+      { name: "Unclaimed By", value: `${user} (\`${user.id}\`)`, inline: true },
+      { name: "Previous Claimer", value: `<@${previousClaimerId}>`, inline: true }
+    )
+    .setFooter({ text: `${BOT_NAME} • Audit Log` })
+    .setTimestamp();
+
+  await sendClaimAuditLog(targetGuild, auditEmbed);
 
   return {
     ok: true,
@@ -124,7 +204,7 @@ async function unclaimTicket({ channel, user }) {
   };
 }
 
-// ================= GIVEAWAY CLAIM VOUCH CHECK =================
+// ================= GIVEAWAY / PRIZE CLAIM VOUCH CHECK =================
 function isClaimTicket(channel) {
   const saved = ticketStore.tickets[channel?.id];
   if (saved?.type === "claim") return true;
@@ -135,8 +215,11 @@ function isClaimTicket(channel) {
 
 async function hasRecentVouchInChannel(guild, openerId) {
   if (!guild || !openerId) return false;
+  const vouchChannelId = resolveGuildVouchChannelId(guild.id);
+  if (!vouchChannelId) return false;
+
   const vouchChannel = await guild.channels
-    .fetch(VOUCH_CHANNEL_ID)
+    .fetch(vouchChannelId)
     .catch(() => null);
   if (!vouchChannel || !vouchChannel.isTextBased()) return false;
 
@@ -149,23 +232,28 @@ async function hasRecentVouchInChannel(guild, openerId) {
 async function buildVouchCheckPayload(channel, guild) {
   const openerId = resolveOpenerId(channel);
   const openerMention = openerId ? `<@${openerId}>` : "the winner";
+  const vouchChannelId = resolveGuildVouchChannelId(guild?.id);
+  const vouchChannelMention = vouchChannelId ? `<#${vouchChannelId}>` : "the vouch channel";
   const foundRecent = await hasRecentVouchInChannel(guild, openerId);
 
-  const statusLine = openerId
+  const statusLine = !vouchChannelId
+    ? `⚠️ Quick scan: No vouch channel is configured for this server yet.`
+    : openerId
     ? foundRecent
-      ? `🔎 Quick scan: Found a recent message from ${openerMention} in <#${VOUCH_CHANNEL_ID}>.`
-      : `🔎 Quick scan: No recent message from ${openerMention} spotted in the last 50 messages of <#${VOUCH_CHANNEL_ID}>.`
+      ? `🔎 Quick scan: Found a recent message from ${openerMention} in ${vouchChannelMention}.`
+      : `🔎 Quick scan: No recent message from ${openerMention} spotted in the last 50 messages of ${vouchChannelMention}.`
     : `🔎 Quick scan: Could not detect ticket opener ID automatically.`;
 
   const embed = new EmbedBuilder()
     .setTitle("🎟️ Vouch Check Before Closing Claim Ticket")
     .setColor(0xf59e0b)
     .setDescription(
-      `Has ${openerMention} already vouched in <#${VOUCH_CHANNEL_ID}>?\n\n` +
+      `Has ${openerMention} already vouched in ${vouchChannelMention}?\n\n` +
       `${statusLine}\n\n` +
       `• **Yes** — Close ticket & generate HTML transcript\n` +
       `• **No** — Keep ticket open so they can vouch first`
     )
+    .setFooter({ text: BOT_NAME })
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
@@ -221,15 +309,29 @@ async function handleVouchCheckButton({
 
     const openerId = resolveOpenerId(channel);
     const pingText = openerId ? `<@${openerId}> ` : "";
+    const vouchChannelId = resolveGuildVouchChannelId(guild?.id);
+    const vouchChannelMention = vouchChannelId ? `<#${vouchChannelId}>` : "the vouch channel";
+
+    const auditEmbed = new EmbedBuilder()
+      .setTitle("⏸️ Claim Close Held (Awaiting Vouch)")
+      .setColor(0xf59e0b)
+      .addFields(
+        { name: "Channel", value: `${channel} (\`${channel.name}\`)`, inline: true },
+        { name: "Checked By", value: `${user} (\`${user.id}\`)`, inline: true },
+        { name: "Opener", value: openerId ? `<@${openerId}>` : "Unknown", inline: true }
+      )
+      .setFooter({ text: `${BOT_NAME} • Audit Log` })
+      .setTimestamp();
+
+    await sendClaimAuditLog(guild, auditEmbed);
 
     return channel.send(
-      `❌ ${pingText}Ticket kept open — please post your vouch in <#${VOUCH_CHANNEL_ID}> first, then staff can close this ticket.`
+      `❌ ${pingText}Ticket kept open — please post your vouch in ${vouchChannelMention} first, then staff can close this ticket.`
     );
   }
 }
 
 module.exports = {
-  VOUCH_CHANNEL_ID,
   buildClaimRow,
   claimTicket,
   unclaimTicket,
