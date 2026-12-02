@@ -1,9 +1,11 @@
 {
-  "name": "donquixotes-ticket-bot",
-  "version": "1.0.0",
+  "name": "world-health-organisation-bot",
+  "version": "2.0.0",
+  "description": "All-in-one multi-server Discord management bot with isolated per-server tickets, vouches, custom roles, and audit logging.",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "check": "node -c index.js && node -c config.js && node -c guildConfig.js && node -c botInfo.js && node -c claims.js"
   },
   "dependencies": {
     "discord.js": "^14.16.3"
