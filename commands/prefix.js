@@ -1,4 +1,6 @@
-const { PREFIX } = require("../config");
+const { EmbedBuilder } = require("discord.js");
+const { BOT_NAME, PREFIX } = require("../config");
+const { getGuildConfig } = require("../guildConfig");
 const {
   isTicketChannel,
   isTicketStaff,
@@ -16,6 +18,8 @@ const { buildTicketPanelPayload } = require("../panel");
 const { handleTicketSetupPrefix } = require("../ticketSetup");
 const { handleBotInfoPrefix } = require("../botInfo");
 
+const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
+
 function deleteAfter(msg, delayMs = 5000) {
   if (!msg) return;
   const timer = setTimeout(() => {
@@ -24,15 +28,40 @@ function deleteAfter(msg, delayMs = 5000) {
   if (typeof timer.unref === "function") timer.unref();
 }
 
-async function handlePrefixCommand(message, client) {
-  if (message.author.bot || !message.guild) return;
-  if (!message.content.startsWith(PREFIX)) return;
+async function sendPrefixAuditLog(guild, title, description, fields = []) {
+  if (!guild) return;
+  const cfg = getGuildConfig(guild.id);
+  const logChannelId = cfg?.logsChannelId || cfg?.modLogChannelId;
+  if (!logChannelId) return;
 
-  const args = message.content.slice(PREFIX.length).trim().split(/\s+/);
-  const cmd = args.shift()?.toLowerCase();
-  if (!cmd) return;
+  const logChannel =
+    guild.channels.cache.get(logChannelId) ||
+    (await guild.channels.fetch(logChannelId).catch(() => null));
+  if (!logChannel || !logChannel.isTextBased()) return;
+
+  const embed = new EmbedBuilder()
+    .setTitle(title)
+    .setColor(0x0093d5)
+    .setDescription(description)
+    .addFields(fields)
+    .setFooter({ text: `${ACTIVE_BOT_NAME} • Audit Log` })
+    .setTimestamp();
+
+  await logChannel.send({ embeds: [embed] }).catch(() => null);
+}
+
+async function handlePrefixCommand(message, client) {
+  if (!message || message.author?.bot || !message.guild) return;
 
   const { guild, member, channel, author } = message;
+  const cfg = getGuildConfig(guild.id);
+  const activePrefix = cfg?.prefix || PREFIX || "?";
+
+  if (!message.content.startsWith(activePrefix)) return;
+
+  const args = message.content.slice(activePrefix.length).trim().split(/\s+/);
+  const cmd = args.shift()?.toLowerCase();
+  if (!cmd) return;
 
   if (cmd === "botinfo" || cmd === "about") {
     return handleBotInfoPrefix(message, client);
@@ -43,11 +72,11 @@ async function handlePrefixCommand(message, client) {
   }
 
   if (cmd === "ticketpanel") {
-    if (!isTicketStaff(member)) {
+    if (!isTicketStaff(member, channel)) {
       return message.reply("❌ Only staff members can send the ticket panel.");
     }
     await message.delete().catch(() => null);
-    return channel.send(buildTicketPanelPayload());
+    return channel.send(buildTicketPanelPayload(guild));
   }
 
   if (!["add", "rename", "close", "claim", "unclaim"].includes(cmd)) return;
@@ -66,7 +95,9 @@ async function handlePrefixCommand(message, client) {
       (rawTarget ? await client.users.fetch(rawTarget).catch(() => null) : null);
 
     if (!targetUser) {
-      return message.reply(`❌ Usage: \`${PREFIX}add @user\` or \`${PREFIX}add userId\``);
+      return message.reply(
+        `❌ Usage: \`${activePrefix}add @user\` or \`${activePrefix}add userId\``
+      );
     }
 
     const res = await addUserToTicket({ channel, guild, targetUser, addedBy: author });
@@ -86,10 +117,22 @@ async function handlePrefixCommand(message, client) {
       .slice(0, 90);
 
     if (!cleanName) {
-      return message.reply(`❌ Usage: \`${PREFIX}rename new-name\``);
+      return message.reply(`❌ Usage: \`${activePrefix}rename new-name\``);
     }
+    const previousName = channel.name;
     await message.delete().catch(() => null);
     await channel.setName(cleanName);
+
+    await sendPrefixAuditLog(
+      guild,
+      "✏️ Ticket Renamed",
+      `Ticket channel renamed by ${author} (\`${author.id}\`).`,
+      [
+        { name: "Before", value: `\`#${previousName}\``, inline: true },
+        { name: "After", value: `${channel} (\`#${cleanName}\`)`, inline: true }
+      ]
+    );
+
     const notice = await channel.send(`✏️ Renamed ticket to **#${cleanName}**.`);
     deleteAfter(notice, 5000);
     return notice;
@@ -126,6 +169,12 @@ async function handlePrefixCommand(message, client) {
     }
     const res = await claimTicket({ channel, guild, user: author });
     if (!res.ok) return message.reply(res.error);
+
+    await sendPrefixAuditLog(
+      guild,
+      "🙋 Ticket Claimed",
+      `Ticket ${channel} claimed by ${author} (\`${author.id}\`).`
+    );
     return message.reply({ embeds: [res.embed] });
   }
 
@@ -133,8 +182,14 @@ async function handlePrefixCommand(message, client) {
     if (!isTicketStaff(member, channel)) {
       return message.reply("❌ Only staff members can manage ticket claims.");
     }
-    const res = await unclaimTicket({ channel, user: author });
+    const res = await unclaimTicket({ channel, guild, user: author });
     if (!res.ok) return message.reply(res.error);
+
+    await sendPrefixAuditLog(
+      guild,
+      "🔓 Ticket Unclaimed",
+      `Ticket ${channel} unclaimed by ${author} (\`${author.id}\`).`
+    );
     return message.reply(res.content);
   }
 }
