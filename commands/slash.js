@@ -1,11 +1,18 @@
-const { SlashCommandBuilder, PermissionFlagsBits } = require("discord.js");
+const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require("discord.js");
+const { BOT_NAME } = require("../config");
+const { getGuildConfig } = require("../guildConfig");
 const {
   isTicketChannel,
   isTicketStaff,
   canManageTicketMembers,
   addUserToTicket
 } = require("../permissions");
-const { claimTicket, unclaimTicket } = require("../claims");
+const {
+  claimTicket,
+  unclaimTicket,
+  isClaimTicket,
+  buildVouchCheckPayload
+} = require("../claims");
 const { closeTicketChannel } = require("../transcript");
 const { buildTicketPanelPayload } = require("../panel");
 const {
@@ -16,6 +23,30 @@ const {
   botInfoSlashCommand,
   handleBotInfoSlash
 } = require("../botInfo");
+
+const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
+
+async function sendSlashAuditLog(guild, title, description, fields = []) {
+  if (!guild) return;
+  const cfg = getGuildConfig(guild.id);
+  const logChannelId = cfg?.logsChannelId || cfg?.modLogChannelId;
+  if (!logChannelId) return;
+
+  const logChannel =
+    guild.channels.cache.get(logChannelId) ||
+    (await guild.channels.fetch(logChannelId).catch(() => null));
+  if (!logChannel || !logChannel.isTextBased()) return;
+
+  const embed = new EmbedBuilder()
+    .setTitle(title)
+    .setColor(0x0093d5)
+    .setDescription(description)
+    .addFields(fields)
+    .setFooter({ text: `${ACTIVE_BOT_NAME} • Audit Log` })
+    .setTimestamp();
+
+  await logChannel.send({ embeds: [embed] }).catch(() => null);
+}
 
 const slashCommands = [
   ticketSetupSlashCommand,
@@ -52,6 +83,12 @@ const slashCommands = [
 
 async function handleSlashCommand(interaction) {
   const { guild, user, member, channel, commandName: cmd } = interaction;
+  if (!guild) {
+    return interaction.reply({
+      content: `⚠️ ${ACTIVE_BOT_NAME} slash commands can only be used inside a server.`,
+      ephemeral: true
+    });
+  }
 
   if (cmd === "botinfo") {
     return handleBotInfoSlash(interaction);
@@ -62,13 +99,13 @@ async function handleSlashCommand(interaction) {
   }
 
   if (cmd === "ticketpanel") {
-    if (!isTicketStaff(member)) {
+    if (!isTicketStaff(member, channel)) {
       return interaction.reply({
         content: "❌ Only staff members can send the ticket panel.",
         ephemeral: true
       });
     }
-    await channel.send(buildTicketPanelPayload());
+    await channel.send(buildTicketPanelPayload(guild));
     return interaction.reply({ content: "✅ Ticket panel sent.", ephemeral: true });
   }
 
@@ -108,7 +145,19 @@ async function handleSlashCommand(interaction) {
     if (!cleanName) {
       return interaction.reply({ content: "❌ Invalid channel name.", ephemeral: true });
     }
+    const previousName = channel.name;
     await channel.setName(cleanName);
+
+    await sendSlashAuditLog(
+      guild,
+      "✏️ Ticket Renamed",
+      `Ticket channel renamed by ${user} (\`${user.id}\`).`,
+      [
+        { name: "Before", value: `\`#${previousName}\``, inline: true },
+        { name: "After", value: `${channel} (\`#${cleanName}\`)`, inline: true }
+      ]
+    );
+
     return interaction.reply({ content: `✏️ Renamed ticket to **#${cleanName}**.` });
   }
 
@@ -119,7 +168,15 @@ async function handleSlashCommand(interaction) {
         ephemeral: true
       });
     }
-    const reason = interaction.options.getString("reason") || "No reason provided";
+    const reason = (interaction.options.getString("reason") || "").trim() || "No reason provided";
+
+    if (isClaimTicket(channel)) {
+      channel._pendingCloseReason = reason;
+      channel._pendingCloseMethod = "Slash Command";
+      const vouchPayload = await buildVouchCheckPayload(channel, guild);
+      return interaction.reply(vouchPayload);
+    }
+
     await interaction.reply({ content: "🔒 Closing ticket...", ephemeral: true });
     return closeTicketChannel({
       channel,
@@ -139,6 +196,12 @@ async function handleSlashCommand(interaction) {
     }
     const res = await claimTicket({ channel, guild, user });
     if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
+
+    await sendSlashAuditLog(
+      guild,
+      "🙋 Ticket Claimed",
+      `Ticket ${channel} claimed by ${user} (\`${user.id}\`).`
+    );
     return interaction.reply({ embeds: [res.embed] });
   }
 
@@ -149,8 +212,14 @@ async function handleSlashCommand(interaction) {
         ephemeral: true
       });
     }
-    const res = await unclaimTicket({ channel, user });
+    const res = await unclaimTicket({ channel, guild, user });
     if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
+
+    await sendSlashAuditLog(
+      guild,
+      "🔓 Ticket Unclaimed",
+      `Ticket ${channel} unclaimed by ${user} (\`${user.id}\`).`
+    );
     return interaction.reply({ content: res.content });
   }
 }
