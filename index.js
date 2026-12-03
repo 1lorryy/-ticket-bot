@@ -24,6 +24,7 @@ const { closeTicketChannel } = require("./transcript");
 const { createTicketChannel } = require("./panel");
 const { slashCommands, handleSlashCommand } = require("./commands/slash");
 const { handlePrefixCommand } = require("./commands/prefix");
+const { handleGuideButton } = require("./commands/guide");
 const { handleVouchMessage } = require("./vouchCounter");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
@@ -110,7 +111,8 @@ client.on("guildCreate", async (guild) => {
       .setDescription(
         `**${ACTIVE_BOT_NAME}** is ready and using isolated per-server settings.\n` +
           `• **Default Prefix:** \`${cfg.prefix}\`\n` +
-          `• Use \`/setup\` or \`${cfg.prefix}tsetup\` to configure roles, categories, vouches, and logs.`
+          `• Use \`/ticketsetup\` or \`${cfg.prefix}tsetup\` to configure roles, categories, vouches, and logs.\n` +
+          `• Use \`/guide\` or \`${cfg.prefix}guide\` to browse all commands.`
       )
       .setFooter({ text: ACTIVE_BOT_NAME })
       .setTimestamp()
@@ -134,6 +136,12 @@ client.on("interactionCreate", async (interaction) => {
 
     if (interaction.isChatInputCommand()) {
       return await handleSlashCommand(interaction);
+    }
+
+    if (interaction.isButton()) {
+      if (await handleGuideButton(interaction)) {
+        return;
+      }
     }
 
     if (
