@@ -10,11 +10,11 @@ const { getGuildConfig } = require("../guildConfig");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
-const GUIDE_PAGES = [
+const COMMAND_PAGES = [
   {
     key: "overview",
     label: "Overview",
-    title: "📖 Ticket & Setup Guide — Overview",
+    title: "📖 Ticket Command Center — Overview",
     summary:
       "Every server runs with isolated settings, persistent storage, and full support for both **slash (`/`)** and **prefix** commands.",
     sections: [
@@ -77,7 +77,7 @@ const GUIDE_PAGES = [
         value:
           "• **Send Panel:** `/ticketpanel` | `?ticketpanel` *(staff)*\n" +
           "• **Bot Info:** `/botinfo` | `?botinfo`\n" +
-          "• **Ticket Guide:** `/guide` | `?guide`"
+          "• **Command List:** `/tcommands` | `?tcommands`"
       },
       {
         name: "🛠️ Inside a Ticket",
@@ -112,9 +112,9 @@ const GUIDE_PAGES = [
   }
 ];
 
-const guideSlashCommand = new SlashCommandBuilder()
-  .setName("guide")
-  .setDescription("Browse categorized ticket commands and setup guide")
+const tcommandsSlashCommand = new SlashCommandBuilder()
+  .setName("tcommands")
+  .setDescription("Browse categorized ticket commands and setup reference")
   .addStringOption((opt) =>
     opt
       .setName("category")
@@ -130,15 +130,15 @@ const guideSlashCommand = new SlashCommandBuilder()
 
 function getPageIndex(keyOrIndex) {
   if (typeof keyOrIndex === "number") {
-    return Math.max(0, Math.min(GUIDE_PAGES.length - 1, keyOrIndex));
+    return Math.max(0, Math.min(COMMAND_PAGES.length - 1, keyOrIndex));
   }
-  const idx = GUIDE_PAGES.findIndex((p) => p.key === keyOrIndex);
+  const idx = COMMAND_PAGES.findIndex((p) => p.key === keyOrIndex);
   return idx >= 0 ? idx : 0;
 }
 
-function buildGuidePayload(guildId, pageIndex = 0) {
+function buildCommandsPayload(guildId, pageIndex = 0) {
   const idx = getPageIndex(pageIndex);
-  const page = GUIDE_PAGES[idx];
+  const page = COMMAND_PAGES[idx];
   const cfg = guildId ? getGuildConfig(guildId) : null;
   const activePrefix = cfg?.prefix || PREFIX || "?";
 
@@ -146,16 +146,16 @@ function buildGuidePayload(guildId, pageIndex = 0) {
     .setTitle(page.title)
     .setColor(0x0093d5)
     .setDescription(
-      `${page.summary}\n\n**Active Prefix:** \`${activePrefix}\` • **Page ${idx + 1}/${GUIDE_PAGES.length}**`
+      `${page.summary}\n\n**Active Prefix:** \`${activePrefix}\` • **Page ${idx + 1}/${COMMAND_PAGES.length}**`
     )
     .addFields(page.sections)
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Use buttons below to switch categories/pages` })
     .setTimestamp();
 
   const categoryRow = new ActionRowBuilder().addComponents(
-    GUIDE_PAGES.map((p, i) =>
+    COMMAND_PAGES.map((p, i) =>
       new ButtonBuilder()
-        .setCustomId(`guide:cat:${i}`)
+        .setCustomId(`tc:cat:${i}`)
         .setLabel(p.label)
         .setStyle(i === idx ? ButtonStyle.Primary : ButtonStyle.Secondary)
     )
@@ -163,27 +163,27 @@ function buildGuidePayload(guildId, pageIndex = 0) {
 
   const navRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`guide:prev:${idx}`)
+      .setCustomId(`tc:prev:${idx}`)
       .setLabel("◀ Prev")
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(idx === 0),
     new ButtonBuilder()
-      .setCustomId(`guide:next:${idx}`)
+      .setCustomId(`tc:next:${idx}`)
       .setLabel("Next ▶")
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(idx === GUIDE_PAGES.length - 1)
+      .setDisabled(idx === COMMAND_PAGES.length - 1)
   );
 
   return { embeds: [embed], components: [categoryRow, navRow] };
 }
 
-async function handleGuideSlash(interaction) {
+async function handleCommandsSlash(interaction) {
   const chosen = interaction.options.getString("category");
   const startIdx = chosen ? getPageIndex(chosen) : 0;
-  return interaction.reply(buildGuidePayload(interaction.guildId, startIdx));
+  return interaction.reply(buildCommandsPayload(interaction.guildId, startIdx));
 }
 
-async function handleGuidePrefix(message, args = []) {
+async function handleCommandsPrefix(message, args = []) {
   const arg = (args[0] || "").toLowerCase();
   const aliasMap = {
     overview: 0,
@@ -200,11 +200,11 @@ async function handleGuidePrefix(message, args = []) {
     vouches: 3
   };
   const startIdx = Object.prototype.hasOwnProperty.call(aliasMap, arg) ? aliasMap[arg] : 0;
-  return message.reply(buildGuidePayload(message.guild?.id, startIdx));
+  return message.reply(buildCommandsPayload(message.guild?.id, startIdx));
 }
 
-async function handleGuideButton(interaction) {
-  if (!interaction.isButton() || !interaction.customId?.startsWith("guide:")) {
+async function handleCommandsButton(interaction) {
+  if (!interaction.isButton() || !interaction.customId?.startsWith("tc:")) {
     return false;
   }
   const [, action, rawIdx] = interaction.customId.split(":");
@@ -216,15 +216,15 @@ async function handleGuideButton(interaction) {
   else if (action === "prev") targetIdx = baseIdx - 1;
   else if (action === "next") targetIdx = baseIdx + 1;
 
-  const payload = buildGuidePayload(interaction.guildId, targetIdx);
+  const payload = buildCommandsPayload(interaction.guildId, targetIdx);
   await interaction.update(payload);
   return true;
 }
 
 module.exports = {
-  guideSlashCommand,
-  buildGuidePayload,
-  handleGuideSlash,
-  handleGuidePrefix,
-  handleGuideButton
+  tcommandsSlashCommand,
+  buildCommandsPayload,
+  handleCommandsSlash,
+  handleCommandsPrefix,
+  handleCommandsButton
 };
