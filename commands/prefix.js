@@ -17,7 +17,7 @@ const { closeTicketChannel } = require("../transcript");
 const { buildTicketPanelPayload } = require("../panel");
 const { handleTicketSetupPrefix } = require("../ticketSetup");
 const { handleBotInfoPrefix } = require("../botInfo");
-const { handleGuidePrefix } = require("./guide");
+const { handleCommandsPrefix } = require("./tcommands")
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
