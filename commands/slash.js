@@ -24,9 +24,9 @@ const {
   handleBotInfoSlash
 } = require("../botInfo");
 const {
-  helpSlashCommand,
-  handleHelpSlash
-} = require("./help");
+  guideSlashCommand,
+  handleGuideSlash
+} = require("./guide");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
@@ -53,7 +53,7 @@ async function sendSlashAuditLog(guild, title, description, fields = []) {
 }
 
 const slashCommands = [
-  helpSlashCommand,
+  guideSlashCommand,
   ticketSetupSlashCommand,
   botInfoSlashCommand,
   new SlashCommandBuilder()
@@ -95,8 +95,8 @@ async function handleSlashCommand(interaction) {
     });
   }
 
-  if (cmd === "help") {
-    return handleHelpSlash(interaction);
+  if (cmd === "guide") {
+    return handleGuideSlash(interaction);
   }
 
   if (cmd === "botinfo") {
