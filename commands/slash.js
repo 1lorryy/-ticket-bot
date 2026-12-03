@@ -24,9 +24,9 @@ const {
   handleBotInfoSlash
 } = require("../botInfo");
 const {
-  guideSlashCommand,
-  handleGuideSlash
-} = require("./guide");
+  tcommandsSlashCommand,
+  handleCommandsSlash
+} = require("./tcommands");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
@@ -95,9 +95,9 @@ async function handleSlashCommand(interaction) {
     });
   }
 
-  if (cmd === "guide") {
-    return handleGuideSlash(interaction);
-  }
+if (cmd === "tcommands") {
+  return handleCommandsSlash(interaction);
+}
 
   if (cmd === "botinfo") {
     return handleBotInfoSlash(interaction);
