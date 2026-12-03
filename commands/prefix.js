@@ -17,6 +17,7 @@ const { closeTicketChannel } = require("../transcript");
 const { buildTicketPanelPayload } = require("../panel");
 const { handleTicketSetupPrefix } = require("../ticketSetup");
 const { handleBotInfoPrefix } = require("../botInfo");
+const { handleHelpPrefix } = require("./help");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
@@ -62,6 +63,10 @@ async function handlePrefixCommand(message, client) {
   const args = message.content.slice(activePrefix.length).trim().split(/\s+/);
   const cmd = args.shift()?.toLowerCase();
   if (!cmd) return;
+
+  if (cmd === "help" || cmd === "h" || cmd === "commands") {
+    return handleHelpPrefix(message, args);
+  }
 
   if (cmd === "botinfo" || cmd === "about") {
     return handleBotInfoPrefix(message, client);
