@@ -23,6 +23,10 @@ const {
   botInfoSlashCommand,
   handleBotInfoSlash
 } = require("../botInfo");
+const {
+  helpSlashCommand,
+  handleHelpSlash
+} = require("./help");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
@@ -49,6 +53,7 @@ async function sendSlashAuditLog(guild, title, description, fields = []) {
 }
 
 const slashCommands = [
+  helpSlashCommand,
   ticketSetupSlashCommand,
   botInfoSlashCommand,
   new SlashCommandBuilder()
@@ -88,6 +93,10 @@ async function handleSlashCommand(interaction) {
       content: `⚠️ ${ACTIVE_BOT_NAME} slash commands can only be used inside a server.`,
       ephemeral: true
     });
+  }
+
+  if (cmd === "help") {
+    return handleHelpSlash(interaction);
   }
 
   if (cmd === "botinfo") {
