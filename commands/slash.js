@@ -53,7 +53,7 @@ async function sendSlashAuditLog(guild, title, description, fields = []) {
 }
 
 const slashCommands = [
-  guideSlashCommand,
+  tcommandsSlashCommand,
   ticketSetupSlashCommand,
   botInfoSlashCommand,
   new SlashCommandBuilder()
@@ -95,9 +95,9 @@ async function handleSlashCommand(interaction) {
     });
   }
 
-if (cmd === "tcommands") {
-  return handleCommandsSlash(interaction);
-}
+  if (cmd === "tcommands") {
+    return handleCommandsSlash(interaction);
+  }
 
   if (cmd === "botinfo") {
     return handleBotInfoSlash(interaction);
