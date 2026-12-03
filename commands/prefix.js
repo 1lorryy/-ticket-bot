@@ -64,9 +64,9 @@ async function handlePrefixCommand(message, client) {
   const cmd = args.shift()?.toLowerCase();
   if (!cmd) return;
 
-  if (cmd === "guide" || cmd === "g") {
-    return handleGuidePrefix(message, args);
-  }
+if (cmd === "tcommands" || cmd === "tc") {
+  return handleCommandsPrefix(message, args);
+}
 
   if (cmd === "botinfo" || cmd === "about") {
     return handleBotInfoPrefix(message, client);
