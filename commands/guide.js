@@ -10,11 +10,11 @@ const { getGuildConfig } = require("../guildConfig");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
-const HELP_PAGES = [
+const GUIDE_PAGES = [
   {
     key: "overview",
     label: "Overview",
-    title: "📖 Command Directory — Overview",
+    title: "📖 Ticket & Setup Guide — Overview",
     summary:
       "Every server runs with isolated settings, persistent storage, and full support for both **slash (`/`)** and **prefix** commands.",
     sections: [
@@ -77,7 +77,7 @@ const HELP_PAGES = [
         value:
           "• **Send Panel:** `/ticketpanel` | `?ticketpanel` *(staff)*\n" +
           "• **Bot Info:** `/botinfo` | `?botinfo`\n" +
-          "• **Help Menu:** `/help` | `?help`"
+          "• **Ticket Guide:** `/guide` | `?guide`"
       },
       {
         name: "🛠️ Inside a Ticket",
@@ -112,9 +112,9 @@ const HELP_PAGES = [
   }
 ];
 
-const helpSlashCommand = new SlashCommandBuilder()
-  .setName("help")
-  .setDescription("Browse categorized commands and setup guide")
+const guideSlashCommand = new SlashCommandBuilder()
+  .setName("guide")
+  .setDescription("Browse categorized ticket commands and setup guide")
   .addStringOption((opt) =>
     opt
       .setName("category")
@@ -130,15 +130,15 @@ const helpSlashCommand = new SlashCommandBuilder()
 
 function getPageIndex(keyOrIndex) {
   if (typeof keyOrIndex === "number") {
-    return Math.max(0, Math.min(HELP_PAGES.length - 1, keyOrIndex));
+    return Math.max(0, Math.min(GUIDE_PAGES.length - 1, keyOrIndex));
   }
-  const idx = HELP_PAGES.findIndex((p) => p.key === keyOrIndex);
+  const idx = GUIDE_PAGES.findIndex((p) => p.key === keyOrIndex);
   return idx >= 0 ? idx : 0;
 }
 
-function buildHelpPayload(guildId, pageIndex = 0) {
+function buildGuidePayload(guildId, pageIndex = 0) {
   const idx = getPageIndex(pageIndex);
-  const page = HELP_PAGES[idx];
+  const page = GUIDE_PAGES[idx];
   const cfg = guildId ? getGuildConfig(guildId) : null;
   const activePrefix = cfg?.prefix || PREFIX || "?";
 
@@ -146,16 +146,16 @@ function buildHelpPayload(guildId, pageIndex = 0) {
     .setTitle(page.title)
     .setColor(0x0093d5)
     .setDescription(
-      `${page.summary}\n\n**Active Prefix:** \`${activePrefix}\` • **Page ${idx + 1}/${HELP_PAGES.length}**`
+      `${page.summary}\n\n**Active Prefix:** \`${activePrefix}\` • **Page ${idx + 1}/${GUIDE_PAGES.length}**`
     )
     .addFields(page.sections)
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Use buttons below to switch categories/pages` })
     .setTimestamp();
 
   const categoryRow = new ActionRowBuilder().addComponents(
-    HELP_PAGES.map((p, i) =>
+    GUIDE_PAGES.map((p, i) =>
       new ButtonBuilder()
-        .setCustomId(`help:page:${i}`)
+        .setCustomId(`guide:cat:${i}`)
         .setLabel(p.label)
         .setStyle(i === idx ? ButtonStyle.Primary : ButtonStyle.Secondary)
     )
@@ -163,27 +163,27 @@ function buildHelpPayload(guildId, pageIndex = 0) {
 
   const navRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`help:page:${Math.max(0, idx - 1)}`)
+      .setCustomId(`guide:prev:${idx}`)
       .setLabel("◀ Prev")
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(idx === 0),
     new ButtonBuilder()
-      .setCustomId(`help:page:${Math.min(HELP_PAGES.length - 1, idx + 1)}`)
+      .setCustomId(`guide:next:${idx}`)
       .setLabel("Next ▶")
       .setStyle(ButtonStyle.Secondary)
-      .setDisabled(idx === HELP_PAGES.length - 1)
+      .setDisabled(idx === GUIDE_PAGES.length - 1)
   );
 
   return { embeds: [embed], components: [categoryRow, navRow] };
 }
 
-async function handleHelpSlash(interaction) {
+async function handleGuideSlash(interaction) {
   const chosen = interaction.options.getString("category");
   const startIdx = chosen ? getPageIndex(chosen) : 0;
-  return interaction.reply(buildHelpPayload(interaction.guildId, startIdx));
+  return interaction.reply(buildGuidePayload(interaction.guildId, startIdx));
 }
 
-async function handleHelpPrefix(message, args = []) {
+async function handleGuidePrefix(message, args = []) {
   const arg = (args[0] || "").toLowerCase();
   const aliasMap = {
     overview: 0,
@@ -200,23 +200,31 @@ async function handleHelpPrefix(message, args = []) {
     vouches: 3
   };
   const startIdx = Object.prototype.hasOwnProperty.call(aliasMap, arg) ? aliasMap[arg] : 0;
-  return message.reply(buildHelpPayload(message.guild?.id, startIdx));
+  return message.reply(buildGuidePayload(message.guild?.id, startIdx));
 }
 
-async function handleHelpButton(interaction) {
-  if (!interaction.isButton() || !interaction.customId?.startsWith("help:page:")) {
+async function handleGuideButton(interaction) {
+  if (!interaction.isButton() || !interaction.customId?.startsWith("guide:")) {
     return false;
   }
-  const targetIdx = Number(interaction.customId.split(":")[2]);
-  const payload = buildHelpPayload(interaction.guildId, Number.isNaN(targetIdx) ? 0 : targetIdx);
+  const [, action, rawIdx] = interaction.customId.split(":");
+  const currentIdx = Number(rawIdx);
+  const baseIdx = Number.isNaN(currentIdx) ? 0 : currentIdx;
+
+  let targetIdx = baseIdx;
+  if (action === "cat") targetIdx = baseIdx;
+  else if (action === "prev") targetIdx = baseIdx - 1;
+  else if (action === "next") targetIdx = baseIdx + 1;
+
+  const payload = buildGuidePayload(interaction.guildId, targetIdx);
   await interaction.update(payload);
   return true;
 }
 
 module.exports = {
-  helpSlashCommand,
-  buildHelpPayload,
-  handleHelpSlash,
-  handleHelpPrefix,
-  handleHelpButton
+  guideSlashCommand,
+  buildGuidePayload,
+  handleGuideSlash,
+  handleGuidePrefix,
+  handleGuideButton
 };
