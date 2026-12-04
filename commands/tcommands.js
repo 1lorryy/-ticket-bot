@@ -24,7 +24,7 @@ const COMMAND_PAGES = [
           "• **Overview:** Bot summary, active server prefix & navigation\n" +
           "• **Server Setup:** `/ticketsetup` & `?tsetup` configuration options\n" +
           "• **Ticket Actions:** Panel, add, rename, close & info commands\n" +
-          "• **Claims & Vouches:** Claiming, hoster rules & vouch flow"
+          "• **Claims & Vouches:** Claiming, speaker controls, hoster rules & vouch flow"
       },
       {
         name: "💡 Quick Tips",
@@ -77,12 +77,12 @@ const COMMAND_PAGES = [
         value:
           "• **Send Panel:** `/ticketpanel` | `?ticketpanel` *(staff)*\n" +
           "• **Bot Info:** `/botinfo` | `?botinfo`\n" +
-          "• **Command List:** `/tcommands` | `?tcommands`"
+          "• **Command List:** `/tcommands` | `?tcommands` | `?tc`"
       },
       {
         name: "🛠️ Inside a Ticket",
         value:
-          "• **Add User:** `/add user:@User` | `?add @User` *(or user ID)*\n" +
+          "• **Add User:** `/add user:@User` | `?add @User` *(or user ID — view-only if ticket is already claimed)*\n" +
           "• **Rename Ticket:** `/rename name:<new-name>` | `?rename <new-name>`\n" +
           "• **Close Ticket:** `/close reason:<text>` | `?close [text]` *(generates HTML transcript & logs)*"
       }
@@ -91,15 +91,17 @@ const COMMAND_PAGES = [
   {
     key: "claims",
     label: "Claims & Vouches",
-    title: "🙋 Claims, Hosters & Vouches",
+    title: "🙋 Claims, Speakers & Vouches",
     summary:
-      "Track ticket ownership and handle vouch checks smoothly when closing claim tickets.",
+      "Track ticket ownership, control who can write in claimed tickets, and handle vouch checks smoothly.",
     sections: [
       {
-        name: "🎯 Claiming",
+        name: "🎯 Claiming & Speaker Control",
         value:
-          "• **Claim Ticket:** `/claim` | `?claim`\n" +
-          "• **Unclaim Ticket:** `/unclaim` | `?unclaim` *(for the claimer)*\n" +
+          "• **Claim Ticket:** `/claim` | `?claim` *(locks channel so only claimer & opener can write)*\n" +
+          "• **Allow Speaker:** `/speak user:@User` | `?speak @User` *(claimer only — lets trial mods or added users write)*\n" +
+          "• **Mute Speaker:** `/unspeak user:@User` | `?unspeak @User` *(claimer only — sets user back to view-only)*\n" +
+          "• **Unclaim Ticket:** `/unclaim` | `?unclaim` *(claimer only — restores staff speaking permissions)*\n" +
           "• **Hoster Role:** Restricts or identifies claim/hoster permissions when configured via `/ticketsetup hoster`."
       },
       {
@@ -196,6 +198,8 @@ async function handleCommandsPrefix(message, args = []) {
     actions: 2,
     claims: 3,
     claim: 3,
+    speak: 3,
+    unspeak: 3,
     vouch: 3,
     vouches: 3
   };
