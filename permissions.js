@@ -26,6 +26,7 @@ function getGuildRoleSets(guildId) {
     [
       cfg?.staffRoleId,
       ...(Array.isArray(cfg?.staffRoleIds) ? cfg.staffRoleIds : []),
+      ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
       STAFF_ROLE_ID,
       ...(Array.isArray(STAFF_ROLE_IDS) ? STAFF_ROLE_IDS : [])
     ].filter(Boolean)
@@ -35,6 +36,7 @@ function getGuildRoleSets(guildId) {
     [
       ...staffRoleIds,
       cfg?.pingRoleId,
+      ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
       ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : []),
       TICKET_PING_ROLE_ID,
       ...(Array.isArray(TICKET_MANAGER_ROLE_IDS) ? TICKET_MANAGER_ROLE_IDS : [])
