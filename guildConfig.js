@@ -59,6 +59,7 @@ function getDefaultGuildConfig(guildId) {
     pingRoleId: isPrimary ? TICKET_PING_ROLE_ID : null,
     staffRoleId: isPrimary ? STAFF_ROLE_ID : null,
     staffRoleIds: isPrimary ? [...STAFF_ROLE_IDS] : [],
+    adminRoleIds: [],
     managerRoleIds: isPrimary ? [...TICKET_MANAGER_ROLE_IDS] : [],
     hosterRoleId: isPrimary ? HOSTER_ROLE_ID : null,
     vouchRoleId: null,
@@ -100,6 +101,9 @@ function getGuildConfig(guildId) {
       staffRoleIds: Array.isArray(existing.staffRoleIds)
         ? existing.staffRoleIds
         : defaults.staffRoleIds,
+      adminRoleIds: Array.isArray(existing.adminRoleIds)
+        ? existing.adminRoleIds
+        : defaults.adminRoleIds,
       managerRoleIds: Array.isArray(existing.managerRoleIds)
         ? existing.managerRoleIds
         : defaults.managerRoleIds,
@@ -142,6 +146,10 @@ function setGuildConfig(guildId, patch = {}) {
     ? Array.from(new Set(patch.staffRoleIds.filter(Boolean)))
     : current.staffRoleIds;
 
+  const nextAdminIds = Array.isArray(patch.adminRoleIds)
+    ? Array.from(new Set(patch.adminRoleIds.filter(Boolean)))
+    : current.adminRoleIds;
+
   const nextManagerIds = Array.isArray(patch.managerRoleIds)
     ? Array.from(new Set(patch.managerRoleIds.filter(Boolean)))
     : current.managerRoleIds;
@@ -150,6 +158,7 @@ function setGuildConfig(guildId, patch = {}) {
     ...current,
     ...patch,
     staffRoleIds: nextStaffIds,
+    adminRoleIds: nextAdminIds,
     managerRoleIds: nextManagerIds,
     categories: {
       ...current.categories,
@@ -190,6 +199,30 @@ function removeGuildStaffRole(guildId, roleId) {
   });
 }
 
+function addGuildAdminRole(guildId, roleId) {
+  if (!roleId) return getGuildConfig(guildId);
+  const cfg = getGuildConfig(guildId);
+  const adminSet = new Set([...(cfg.adminRoleIds || []), roleId]);
+  const staffSet = new Set([...(cfg.staffRoleIds || []), roleId]);
+  const managerSet = new Set([...(cfg.managerRoleIds || []), roleId]);
+
+  return setGuildConfig(guildId, {
+    staffRoleId: cfg.staffRoleId || roleId,
+    adminRoleIds: [...adminSet],
+    staffRoleIds: [...staffSet],
+    managerRoleIds: [...managerSet]
+  });
+}
+
+function removeGuildAdminRole(guildId, roleId) {
+  const cfg = getGuildConfig(guildId);
+  const adminRoleIds = (cfg.adminRoleIds || []).filter((id) => id !== roleId);
+
+  return setGuildConfig(guildId, {
+    adminRoleIds
+  });
+}
+
 function resolveCategoryForGuild(guild, type) {
   if (!guild) return null;
   const cfg = getGuildConfig(guild.id);
@@ -227,5 +260,7 @@ module.exports = {
   setGuildConfig,
   addGuildStaffRole,
   removeGuildStaffRole,
+  addGuildAdminRole,
+  removeGuildAdminRole,
   resolveCategoryForGuild
 };
