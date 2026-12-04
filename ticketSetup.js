@@ -6,8 +6,12 @@ const {
 } = require("discord.js");
 const { BOT_NAME, PREFIX } = require("./config");
 const {
+  MAX_PANEL_BUTTONS,
   getGuildConfig,
   setGuildConfig,
+  upsertGuildPanelButton,
+  removeGuildPanelButton,
+  resetGuildPanelButtons,
   addGuildStaffRole,
   removeGuildStaffRole,
   addGuildAdminRole,
@@ -72,6 +76,16 @@ function formatConfigEmbed(guild, cfg) {
     Array.isArray(arr) && arr.length ? arr.map((id) => `<@&${id}>`).join(", ") : "*Not set*";
   const prefix = resolveGuildPrefix(cfg);
 
+  const buttonLines =
+    Array.isArray(cfg.panelButtons) && cfg.panelButtons.length
+      ? cfg.panelButtons
+          .map(
+            (b) =>
+              `• **#${b.slot}** ${b.emoji || ""} **${b.label}** (\`${b.style}\`${b.isClaim ? ", Claim Vouch" : ""}) → ${fmtChannel(b.categoryId)}`
+          )
+          .join("\n")
+      : "*Default buttons*";
+
   return new EmbedBuilder()
     .setTitle(`⚙️ ${ACTIVE_BOT_NAME} — Server Setup (${guild.name})`)
     .setColor(0x0093d5)
@@ -88,10 +102,8 @@ function formatConfigEmbed(guild, cfg) {
         `**Mod / Audit Logs:** ${fmtChannel(cfg.modLogChannelId)}\n` +
         `**Vouch Channel:** ${fmtChannel(cfg.vouchChannelId)}\n` +
         `**Vouch Counter:** \`${cfg.vouchCount ?? 0}\` (last renamed at \`${cfg.lastRenamedVouchCount ?? 0}\`)\n\n` +
-        "**Ticket Categories**\n" +
-        `• Support: ${fmtChannel(cfg.categories?.support)}\n` +
-        `• Claims: ${fmtChannel(cfg.categories?.claim)}\n` +
-        `• Purchases: ${fmtChannel(cfg.categories?.purchases)}`
+        `**Panel Buttons (${cfg.panelButtons?.length || 0}/${MAX_PANEL_BUTTONS})**\n` +
+        `${buttonLines}`
     )
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Isolated Per-Server Config` })
     .setTimestamp();
@@ -99,7 +111,7 @@ function formatConfigEmbed(guild, cfg) {
 
 const ticketSetupSlashCommand = new SlashCommandBuilder()
   .setName("ticketsetup")
-  .setDescription("Configure roles, prefix, categories, vouches, and logs for this server")
+  .setDescription("Configure roles, panel buttons, categories, vouches, and logs for this server")
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((sub) =>
     sub.setName("view").setDescription("View current configuration for this server")
@@ -113,6 +125,91 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
           .setName("value")
           .setDescription("New prefix (1–6 characters, e.g. ? or !)")
           .setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("setbutton")
+      .setDescription("Add or edit a custom panel button & category (slots 1 to 5)")
+      .addIntegerOption((opt) =>
+        opt
+          .setName("slot")
+          .setDescription("Button position (1 to 5)")
+          .setMinValue(1)
+          .setMaxValue(5)
+          .setRequired(true)
+      )
+      .addStringOption((opt) =>
+        opt
+          .setName("label")
+          .setDescription("Button & ticket name (e.g. Support, Billing, Partner)")
+          .setRequired(true)
+      )
+      .addChannelOption((opt) =>
+        opt
+          .setName("category")
+          .setDescription("Discord category where tickets from this button open")
+          .addChannelTypes(ChannelType.GuildCategory)
+          .setRequired(false)
+      )
+      .addStringOption((opt) =>
+        opt
+          .setName("emoji")
+          .setDescription("Button emoji (e.g. 🛠️ or 💎)")
+          .setRequired(false)
+      )
+      .addStringOption((opt) =>
+        opt
+          .setName("color")
+          .setDescription("Button color")
+          .setRequired(false)
+          .addChoices(
+            { name: "Blurple (Primary)", value: "Primary" },
+            { name: "Green (Success)", value: "Success" },
+            { name: "Grey (Secondary)", value: "Secondary" },
+            { name: "Red (Danger)", value: "Danger" }
+          )
+      )
+      .addStringOption((opt) =>
+        opt
+          .setName("description")
+          .setDescription("Short line shown on the panel embed for this button")
+          .setRequired(false)
+      )
+      .addBooleanOption((opt) =>
+        opt
+          .setName("isclaim")
+          .setDescription("Enable prize claim vouch check & Hoster access for this button?")
+          .setRequired(false)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("removebutton")
+      .setDescription("Remove a button slot (1 to 5) from this server's ticket panel")
+      .addIntegerOption((opt) =>
+        opt
+          .setName("slot")
+          .setDescription("Button slot number to remove (1 to 5)")
+          .setMinValue(1)
+          .setMaxValue(5)
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("resetpanel")
+      .setDescription("Reset panel title, description, and buttons back to default 3 categories")
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("paneltext")
+      .setDescription("Customize the ticket panel title and header description")
+      .addStringOption((opt) =>
+        opt.setName("title").setDescription("Panel embed title").setRequired(false)
+      )
+      .addStringOption((opt) =>
+        opt.setName("description").setDescription("Panel intro description").setRequired(false)
       )
   )
   .addSubcommand((sub) =>
@@ -210,7 +307,7 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("category")
-      .setDescription("Set the category for a ticket type")
+      .setDescription("Set the category for a default ticket type")
       .addStringOption((opt) =>
         opt
           .setName("type")
@@ -277,6 +374,79 @@ async function handleTicketSetupSlash(interaction) {
     await sendConfigAuditLog(guild, updated, user, `Prefix changed to \`${raw}\`.`);
     return interaction.reply({
       content: `✅ Server prefix set to \`${raw}\`.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "setbutton") {
+    const slot = interaction.options.getInteger("slot", true);
+    const label = interaction.options.getString("label", true);
+    const category = interaction.options.getChannel("category", false);
+    const emoji = interaction.options.getString("emoji", false);
+    const color = interaction.options.getString("color", false);
+    const description = interaction.options.getString("description", false);
+    const isClaim = interaction.options.getBoolean("isclaim", false);
+
+    const updated = upsertGuildPanelButton(guild.id, {
+      slot,
+      label,
+      categoryId: category ? category.id : undefined,
+      emoji: emoji ?? undefined,
+      style: color ?? undefined,
+      description: description ?? undefined,
+      isClaim: typeof isClaim === "boolean" ? isClaim : undefined
+    });
+
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      user,
+      `Updated panel button **#${slot}** to **${label}**${category ? ` (category: **${category.name}**)` : ""}.`
+    );
+
+    return interaction.reply({
+      content: `✅ Saved panel button **#${slot}** (**${label}**). Re-send \`/ticketpanel\` anytime to post the updated panel.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "removebutton") {
+    const slot = interaction.options.getInteger("slot", true);
+    try {
+      const updated = removeGuildPanelButton(guild.id, slot);
+      await sendConfigAuditLog(guild, updated, user, `Removed panel button **#${slot}**.`);
+      return interaction.reply({
+        content: `✅ Removed button **#${slot}** from this server's ticket panel.`,
+        embeds: [formatConfigEmbed(guild, updated)],
+        ephemeral: true
+      });
+    } catch (err) {
+      return interaction.reply({ content: `❌ ${err.message}`, ephemeral: true });
+    }
+  }
+
+  if (sub === "resetpanel") {
+    const updated = resetGuildPanelButtons(guild.id);
+    await sendConfigAuditLog(guild, updated, user, "Reset ticket panel buttons to default.");
+    return interaction.reply({
+      content: "✅ Reset panel buttons and text back to default.",
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "paneltext") {
+    const title = interaction.options.getString("title", false);
+    const description = interaction.options.getString("description", false);
+    const updated = setGuildConfig(guild.id, {
+      ...(title !== null ? { panelTitle: title.trim() || null } : {}),
+      ...(description !== null ? { panelDescription: description.trim() || null } : {})
+    });
+    await sendConfigAuditLog(guild, updated, user, "Updated ticket panel title/description.");
+    return interaction.reply({
+      content: "✅ Updated ticket panel text.",
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -477,6 +647,86 @@ async function handleTicketSetupPrefix(message, args) {
     return true;
   }
 
+  if (sub === "setbutton" || sub === "button") {
+    // Usage: ?tsetup setbutton <1-5> <label> [categoryId] [emoji] [Primary|Success|Secondary|Danger] [description...]
+    const slot = parseInt(args[1], 10);
+    const label = args[2];
+    if (!slot || slot < 1 || slot > 5 || !label) {
+      await message.reply(
+        `❌ Usage: \`${p}tsetup setbutton <1-5> <Label> [categoryId] [emoji] [Primary|Success|Secondary|Danger] [description...]\``
+      );
+      return true;
+    }
+
+    const rawCatId = args[3]?.replace(/[<#>]/g, "");
+    const cat = rawCatId && /^\d{17,20}$/.test(rawCatId) ? guild.channels.cache.get(rawCatId) : null;
+    const nextIdx = cat ? 4 : 3;
+
+    let emoji = null;
+    let style = null;
+    let descStart = nextIdx;
+
+    if (args[descStart] && !["Primary", "Secondary", "Success", "Danger"].includes(args[descStart])) {
+      emoji = args[descStart];
+      descStart++;
+    }
+    if (args[descStart] && ["Primary", "Secondary", "Success", "Danger"].includes(args[descStart])) {
+      style = args[descStart];
+      descStart++;
+    }
+    const description = args.slice(descStart).join(" ").trim() || undefined;
+
+    const updated = upsertGuildPanelButton(guild.id, {
+      slot,
+      label,
+      categoryId: cat ? cat.id : undefined,
+      emoji: emoji ?? undefined,
+      style: style ?? undefined,
+      description
+    });
+
+    await sendConfigAuditLog(
+      guild,
+      updated,
+      author,
+      `Updated panel button **#${slot}** to **${label}**.`
+    );
+    await message.reply({
+      content: `✅ Saved panel button **#${slot}** (**${label}**). Run \`${p}ticketpanel\` to post the updated panel.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "removebutton") {
+    const slot = parseInt(args[1], 10);
+    if (!slot || slot < 1 || slot > 5) {
+      await message.reply(`❌ Usage: \`${p}tsetup removebutton <1-5>\``);
+      return true;
+    }
+    try {
+      const updated = removeGuildPanelButton(guild.id, slot);
+      await sendConfigAuditLog(guild, updated, author, `Removed panel button **#${slot}**.`);
+      await message.reply({
+        content: `✅ Removed button **#${slot}** from this server's ticket panel.`,
+        embeds: [formatConfigEmbed(guild, updated)]
+      });
+    } catch (err) {
+      await message.reply(`❌ ${err.message}`);
+    }
+    return true;
+  }
+
+  if (sub === "resetpanel") {
+    const updated = resetGuildPanelButtons(guild.id);
+    await sendConfigAuditLog(guild, updated, author, "Reset ticket panel buttons to default.");
+    await message.reply({
+      content: "✅ Reset panel buttons and text back to default.",
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
   if (sub === "staff") {
     const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
     if (!role) {
@@ -668,7 +918,7 @@ async function handleTicketSetupPrefix(message, args) {
   }
 
   await message.reply(
-    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup adminrole @Role\`, \`${p}tsetup removeadminrole @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup vouchrole @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouchlog [#channel]\`, \`${p}tsetup modlog [#channel]\`, \`${p}tsetup category <support|claim|purchases> <categoryId>\`, \`${p}tsetup vouch [#channel] [count]\``
+    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup setbutton <1-5> <Label> [categoryId] [emoji] [color] [desc]\`, \`${p}tsetup removebutton <1-5>\`, \`${p}tsetup resetpanel\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup adminrole @Role\`, \`${p}tsetup removeadminrole @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouch [#channel] [count]\``
   );
   return true;
 }
