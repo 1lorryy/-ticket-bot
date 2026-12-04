@@ -19,6 +19,7 @@ const {
   saveTickets
 } = require("./config");
 const {
+  slugifyType,
   getGuildConfig,
   resolveCategoryForGuild,
   persistStoreSafely
@@ -26,6 +27,13 @@ const {
 const { buildClaimRow } = require("./claims");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
+
+const STYLE_MAP = {
+  Primary: ButtonStyle.Primary,
+  Secondary: ButtonStyle.Secondary,
+  Success: ButtonStyle.Success,
+  Danger: ButtonStyle.Danger
+};
 
 function resolveGuildPanelSettings(guild) {
   const cfg = guild ? getGuildConfig(guild.id) : null;
@@ -42,6 +50,7 @@ function resolveGuildPanelSettings(guild) {
     [
       cfg?.staffRoleId,
       ...(Array.isArray(cfg?.staffRoleIds) ? cfg.staffRoleIds : []),
+      ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
       ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : []),
       STAFF_ROLE_ID,
       ...(Array.isArray(STAFF_ROLE_IDS) ? STAFF_ROLE_IDS : [])
@@ -59,45 +68,114 @@ function resolveGuildPanelSettings(guild) {
 }
 
 function buildTicketPanelPayload(guild = null) {
-  const { prefix } = resolveGuildPanelSettings(guild);
+  const { cfg, prefix } = resolveGuildPanelSettings(guild);
+  const buttons =
+    Array.isArray(cfg?.panelButtons) && cfg.panelButtons.length > 0
+      ? cfg.panelButtons.slice(0, 5)
+      : [
+          {
+            slot: 1,
+            id: "support",
+            label: "Support",
+            emoji: "🛠️",
+            style: "Primary",
+            description: "Questions, server help, or member reports"
+          },
+          {
+            slot: 2,
+            id: "claim",
+            label: "Claims",
+            emoji: "🎁",
+            style: "Success",
+            description: "Giveaway wins, rewards, or event prizes"
+          },
+          {
+            slot: 3,
+            id: "purchases",
+            label: "Purchases",
+            emoji: "💳",
+            style: "Secondary",
+            description: "Orders, store items, or payment help"
+          }
+        ];
+
+  const categoryLines = buttons
+    .map((btn) => {
+      const icon = btn.emoji ? `${btn.emoji} ` : "• ";
+      const desc = btn.description ? ` — ${btn.description}` : "";
+      return `${icon}**${btn.label}**${desc}`;
+    })
+    .join("\n");
+
+  const title = cfg?.panelTitle || `🎫 ${ACTIVE_BOT_NAME} — Ticket Center`;
+  const intro =
+    cfg?.panelDescription ||
+    "Select a category below to open a private ticket with our team.";
 
   const panelEmbed = new EmbedBuilder()
-    .setTitle(`🎫 ${ACTIVE_BOT_NAME} — Ticket Center`)
+    .setTitle(title)
     .setColor(0x0093d5)
     .setDescription(
-      "Select a category below to open a private ticket with our team.\n\n" +
-        "🛠️ **Support** — Questions, server help, or member reports\n" +
-        "🎁 **Claims** — Giveaway wins, rewards, or event prizes\n" +
-        "💳 **Purchases** — Orders, store items, or payment help\n\n" +
+      `${intro}\n\n` +
+        `${categoryLines}\n\n` +
         `*Please provide clear details once opened and avoid duplicate tickets. Prefix: \`${prefix}\`*`
     )
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Ticket System` });
 
   const panelRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("tkt_open_support")
-      .setLabel("Support")
-      .setEmoji("🛠️")
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId("tkt_open_claim")
-      .setLabel("Claims")
-      .setEmoji("🎁")
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId("tkt_open_purchases")
-      .setLabel("Purchases")
-      .setEmoji("💳")
-      .setStyle(ButtonStyle.Secondary)
+    buttons.map((btn) => {
+      // Keep legacy customIds for default 3 types so existing handlers work seamlessly
+      const customId = ["support", "claim", "purchases"].includes(btn.id)
+        ? `tkt_open_${btn.id}`
+        : `tkt_open_btn_${btn.slot}_${btn.id}`;
+
+      const builder = new ButtonBuilder()
+        .setCustomId(customId)
+        .setLabel(btn.label)
+        .setStyle(STYLE_MAP[btn.style] || ButtonStyle.Primary);
+
+      if (btn.emoji) {
+        builder.setEmoji(btn.emoji);
+      }
+      return builder;
+    })
   );
 
   return { embeds: [panelEmbed], components: [panelRow] };
 }
 
+function resolveButtonConfig(cfg, typeOrCustomId) {
+  const raw = String(typeOrCustomId || "support").trim();
+  const buttons = Array.isArray(cfg?.panelButtons) ? cfg.panelButtons : [];
+
+  // Match dynamic button IDs like tkt_open_btn_4_billing or btn_4_billing
+  const slotMatch = raw.match(/btn_(\d+)(?:_([a-z0-9-]+))?/i);
+  if (slotMatch) {
+    const slot = Number(slotMatch[1]);
+    const bySlot = buttons.find((b) => b.slot === slot);
+    if (bySlot) return bySlot;
+  }
+
+  const cleanedType = slugifyType(raw.replace(/^tkt_open_/i, ""), "support");
+  const byId = buttons.find(
+    (b) => b.id === cleanedType || slugifyType(b.label) === cleanedType
+  );
+  if (byId) return byId;
+
+  return {
+    slot: 1,
+    id: cleanedType,
+    label: cleanedType.charAt(0).toUpperCase() + cleanedType.slice(1),
+    emoji: "🎫",
+    style: "Primary",
+    categoryId: cfg?.categories?.[cleanedType] || null,
+    isClaim: cleanedType === "claim"
+  };
+}
+
 async function createTicketChannel({ guild, user, type }) {
   if (!guild || !user) return null;
 
-  const normalizedType = ["support", "claim", "purchases"].includes(type) ? type : "support";
   const {
     cfg,
     prefix,
@@ -107,7 +185,12 @@ async function createTicketChannel({ guild, user, type }) {
     staffRoleIds
   } = resolveGuildPanelSettings(guild);
 
+  const btnCfg = resolveButtonConfig(cfg, type);
+  const normalizedType = btnCfg.id || "support";
+  const displayLabel = btnCfg.label || normalizedType;
+
   const categoryId =
+    btnCfg.categoryId ||
     resolveCategoryForGuild(guild, normalizedType) ||
     cfg?.categories?.[normalizedType] ||
     TICKET_CATEGORIES?.[normalizedType] ||
@@ -121,7 +204,8 @@ async function createTicketChannel({ guild, user, type }) {
   const ticketNum = String(ticketStore.counter).padStart(4, "0");
   const cleanUser =
     user.username.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "user";
-  const channelName = `${normalizedType}-${cleanUser}-${ticketNum}`;
+  const channelPrefix = slugifyType(normalizedType, "ticket").slice(0, 16);
+  const channelName = `${channelPrefix}-${cleanUser}-${ticketNum}`;
 
   const permissionOverwrites = [
     {
@@ -170,8 +254,10 @@ async function createTicketChannel({ guild, user, type }) {
 
   // Only grant Hoster role visibility/access on Claim tickets
   const isClaimType =
+    Boolean(btnCfg.isClaim) ||
     normalizedType === "claim" ||
     (claimCategoryId && categoryId === claimCategoryId);
+
   if (isClaimType && hosterRoleId && !grantedRoleIds.has(hosterRoleId)) {
     grantedRoleIds.add(hosterRoleId);
     permissionOverwrites.push({
@@ -187,7 +273,7 @@ async function createTicketChannel({ guild, user, type }) {
   const createOptions = {
     name: channelName,
     type: ChannelType.GuildText,
-    topic: `Ticket #${ticketNum} | Type: ${normalizedType.toUpperCase()} | Opener: ${user.id}`,
+    topic: `Ticket #${ticketNum} | Type: ${isClaimType ? "CLAIM" : normalizedType.toUpperCase()} | Opener: ${user.id}`,
     permissionOverwrites
   };
   if (categoryId) {
@@ -204,7 +290,9 @@ async function createTicketChannel({ guild, user, type }) {
     claimedById: null,
     claimedByTag: null,
     addedUserIds: [],
-    type: normalizedType,
+    type: isClaimType ? "claim" : normalizedType,
+    panelButtonId: normalizedType,
+    panelButtonLabel: displayLabel,
     categoryId: categoryId || null,
     ticketNumber: ticketNum,
     createdAt: Date.now()
@@ -213,12 +301,10 @@ async function createTicketChannel({ guild, user, type }) {
   persistStoreSafely();
 
   const welcomeEmbed = new EmbedBuilder()
-    .setTitle(
-      `🎫 ${normalizedType.charAt(0).toUpperCase() + normalizedType.slice(1)} Ticket #${ticketNum}`
-    )
+    .setTitle(`🎫 ${displayLabel} Ticket #${ticketNum}`)
     .setColor(0x23a559)
     .setDescription(
-      `Thank you for contacting **${normalizedType}**.\n` +
+      `Thank you for contacting **${displayLabel}**.\n` +
         `In the meantime, please share all relevant details so our team can assist you.\n\n` +
         `Staff can close this ticket anytime with \`${prefix}close [reason]\`, \`/close\`, or the buttons below.`
     )
