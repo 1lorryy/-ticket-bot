@@ -79,7 +79,8 @@ function persistStoreSafely() {
     const dir = path.dirname(TICKETS_FILE);
     fs.mkdirSync(dir, { recursive: true });
     const serialized = JSON.stringify(ticketStore, null, 2);
-    const tempFile = `${TICKETS_FILE}.tmp.${process.pid}`; const backupFile = `${TICKETS_FILE}.bak`;
+    const tempFile = `${TICKETS_FILE}.tmp.${process.pid}`;
+    const backupFile = `${TICKETS_FILE}.bak`;
     fs.writeFileSync(tempFile, serialized, "utf8");
     fs.renameSync(tempFile, TICKETS_FILE);
     try {
@@ -99,10 +100,16 @@ function normalizePanelButtons(rawButtons, existingCategories = {}, isPrimary = 
       : getDefaultPanelButtons(isPrimary);
 
   return source.slice(0, MAX_PANEL_BUTTONS).map((btn, idx) => {
-    const slot = Number(btn.slot) >= 1 && Number(btn.slot) <= MAX_PANEL_BUTTONS
-      ? Number(btn.slot)
-      : idx + 1;
-    const id = slugifyType(btn.id || btn.label, `ticket-${slot}`); const fallbackCat = existingCategories?.[id] \vert{}\vert{} null; return { slot, id, label: String(btn.label \vert{}\vert{} `Ticket ${slot}`).slice(0, 40),
+    const slot =
+      Number(btn.slot) >= 1 && Number(btn.slot) <= MAX_PANEL_BUTTONS
+        ? Number(btn.slot)
+        : idx + 1;
+    const id = slugifyType(btn.id || btn.label, `ticket-${slot}`);
+    const fallbackCat = existingCategories?.[id] || null;
+    return {
+      slot,
+      id,
+      label: String(btn.label || `Ticket ${slot}`).slice(0, 40),
       emoji: btn.emoji ? String(btn.emoji).trim().slice(0, 32) : null,
       style: ["Primary", "Secondary", "Success", "Danger"].includes(btn.style)
         ? btn.style
@@ -238,7 +245,6 @@ function setGuildConfig(guildId, patch = {}) {
       : {})
   };
 
-  // Keep panelButtons categoryId synced if legacy category subcommand updated categories[type]
   let baseButtons = Array.isArray(patch.panelButtons)
     ? patch.panelButtons
     : current.panelButtons;
@@ -271,7 +277,15 @@ function upsertGuildPanelButton(guildId, buttonInput) {
     MAX_PANEL_BUTTONS,
     Math.max(1, Number(buttonInput.slot) || cfg.panelButtons.length + 1)
   );
-  const id = slugifyType(buttonInput.id || buttonInput.label, `ticket-${slot}`);  const nextButtons = [...(cfg.panelButtons \vert{}\vert{} [])]; const existingIdx = nextButtons.findIndex((b) => b.slot === slot);  const built = { slot, id, label: String(buttonInput.label \vert{}\vert{} `Ticket ${slot}`).trim().slice(0, 40),
+  const id = slugifyType(buttonInput.id || buttonInput.label, `ticket-${slot}`);
+
+  const nextButtons = [...(cfg.panelButtons || [])];
+  const existingIdx = nextButtons.findIndex((b) => b.slot === slot);
+
+  const built = {
+    slot,
+    id,
+    label: String(buttonInput.label || `Ticket ${slot}`).trim().slice(0, 40),
     emoji:
       buttonInput.emoji === null || buttonInput.emoji === "none"
         ? null
