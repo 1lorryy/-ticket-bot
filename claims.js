@@ -38,6 +38,169 @@ function resolveGuildLogChannelId(guildId) {
   return null;
 }
 
+function resolveGuildStaffRoleIds(guildId, ticketType = "support") {
+  if (!guildId || !guildConfig || typeof guildConfig.getGuildConfig !== "function") {
+    return [];
+  }
+  const cfg = guildConfig.getGuildConfig(guildId);
+  if (!cfg) return [];
+
+  const roleIds = new Set();
+  if (Array.isArray(cfg.staffRoleIds)) {
+    cfg.staffRoleIds.forEach((id) => id && roleIds.add(id));
+  }
+  if (cfg.staffRoleId) roleIds.add(cfg.staffRoleId);
+  if (cfg.supportRoleId) roleIds.add(cfg.supportRoleId);
+  if (ticketType === "claim" && cfg.hosterRoleId) roleIds.add(cfg.hosterRoleId);
+  if (Array.isArray(cfg.hosterRoleIds)) {
+    cfg.hosterRoleIds.forEach((id) => id && roleIds.add(id));
+  }
+  return [...roleIds];
+}
+
+async function applyClaimPermissions({ channel, guild, openerId, claimerId, ticketType }) {
+  if (!channel || !guild) return;
+
+  const staffRoleIds = resolveGuildStaffRoleIds(guild.id, ticketType);
+
+  // Lock staff roles to view-only while claimed
+  for (const roleId of staffRoleIds) {
+    await channel.permissionOverwrites
+      .edit(roleId, {
+        ViewChannel: true,
+        SendMessages: false,
+        ReadMessageHistory: true
+      })
+      .catch(() => null);
+  }
+
+  // Also catch any non-everyone role overwrites currently on the channel
+  for (const [id, overwrite] of channel.permissionOverwrites.cache) {
+    if (id === guild.id) continue; // skip @everyone
+    if (overwrite.type === 0 && !staffRoleIds.includes(id)) {
+      await channel.permissionOverwrites
+        .edit(id, {
+          ViewChannel: true,
+          SendMessages: false,
+          ReadMessageHistory: true
+        })
+        .catch(() => null);
+    }
+  }
+
+  // Ensure ticket opener can speak
+  if (openerId) {
+    await channel.permissionOverwrites
+      .edit(openerId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+        AttachFiles: true,
+        EmbedLinks: true
+      })
+      .catch(() => null);
+  }
+
+  // Ensure claimer can speak
+  if (claimerId) {
+    await channel.permissionOverwrites
+      .edit(claimerId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+        AttachFiles: true,
+        EmbedLinks: true
+      })
+      .catch(() => null);
+  }
+}
+
+async function restoreUnclaimPermissions({ channel, guild, previousClaimerId, ticketType }) {
+  if (!channel || !guild) return;
+
+  const staffRoleIds = resolveGuildStaffRoleIds(guild.id, ticketType);
+
+  // Restore SendMessages for staff roles
+  for (const roleId of staffRoleIds) {
+    await channel.permissionOverwrites
+      .edit(roleId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true
+      })
+      .catch(() => null);
+  }
+
+  for (const [id, overwrite] of channel.permissionOverwrites.cache) {
+    if (id === guild.id) continue;
+    if (overwrite.type === 0 && !staffRoleIds.includes(id)) {
+      await channel.permissionOverwrites
+        .edit(id, {
+          ViewChannel: true,
+          SendMessages: true,
+          ReadMessageHistory: true
+        })
+        .catch(() => null);
+    }
+  }
+
+  // Remove the previous claimer's personal override so role permissions govern them normally
+  if (previousClaimerId) {
+    await channel.permissionOverwrites.delete(previousClaimerId).catch(() => null);
+  }
+}
+
+async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak = true }) {
+  const existing = ticketStore.tickets[channel.id];
+  if (!existing?.claimedById) {
+    return {
+      ok: false,
+      error: "ℹ️ This ticket isn't claimed yet — everyone with ticket access can already write."
+    };
+  }
+
+  if (existing.claimedById !== actor.id) {
+    return {
+      ok: false,
+      error: `❌ Only the ticket claimer (<@${existing.claimedById}>) can change who can speak.`
+    };
+  }
+
+  const openerId = existing.openerId || resolveOpenerId(channel);
+  if (!allowSpeak && (targetUser.id === existing.claimedById || targetUser.id === openerId)) {
+    return {
+      ok: false,
+      error: "❌ You cannot mute the ticket opener or the ticket claimer."
+    };
+  }
+
+  await channel.permissionOverwrites.edit(targetUser.id, {
+    ViewChannel: true,
+    SendMessages: allowSpeak,
+    ReadMessageHistory: true,
+    AttachFiles: allowSpeak,
+    EmbedLinks: allowSpeak
+  });
+
+  if (!Array.isArray(existing.allowedSpeakers)) existing.allowedSpeakers = [];
+  if (allowSpeak) {
+    if (!existing.allowedSpeakers.includes(targetUser.id)) {
+      existing.allowedSpeakers.push(targetUser.id);
+    }
+  } else {
+    existing.allowedSpeakers = existing.allowedSpeakers.filter((id) => id !== targetUser.id);
+  }
+  ticketStore.tickets[channel.id] = existing;
+  saveTickets();
+
+  return {
+    ok: true,
+    content: allowSpeak
+      ? `🔊 **${targetUser.username}** can now write in ${channel}.`
+      : `🔇 **${targetUser.username}** is now view-only in ${channel}.`
+  };
+}
+
 async function sendClaimAuditLog(guild, embed) {
   if (!guild) return;
   const logChannelId = resolveGuildLogChannelId(guild.id);
@@ -106,10 +269,11 @@ async function syncClaimMessageButton(channel, claimedById) {
 }
 
 async function claimTicket({ channel, guild, user }) {
+  const openerId = ticketStore.tickets[channel.id]?.openerId || resolveOpenerId(channel);
   const existing = ticketStore.tickets[channel.id] || {
     channelId: channel.id,
     guildId: guild.id,
-    openerId: resolveOpenerId(channel),
+    openerId,
     createdAt: channel.createdTimestamp || Date.now()
   };
 
@@ -121,18 +285,31 @@ async function claimTicket({ channel, guild, user }) {
   }
 
   existing.guildId = guild.id;
+  existing.openerId = openerId;
   existing.claimedById = user.id;
   existing.claimedByTag = user.username || user.tag;
   existing.claimedAt = Date.now();
+  existing.allowedSpeakers = [];
   ticketStore.tickets[channel.id] = existing;
   saveTickets();
+
+  await applyClaimPermissions({
+    channel,
+    guild,
+    openerId,
+    claimerId: user.id,
+    ticketType: existing.type || (isClaimTicket(channel) ? "claim" : "support")
+  });
 
   await syncClaimMessageButton(channel, user.id);
 
   const claimEmbed = new EmbedBuilder()
     .setTitle("🙋 Ticket Claimed")
     .setColor(0x23a559)
-    .setDescription(`Your ticket will be handled by ${user}.`)
+    .setDescription(
+      `Your ticket will be handled by ${user}.\n` +
+        `🔒 Only ${user} and the ticket opener can write here. Use \`?speak @user\` to let others talk.`
+    )
     .setFooter({ text: BOT_NAME })
     .setTimestamp();
 
@@ -180,8 +357,16 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
   existing.claimedById = null;
   existing.claimedByTag = null;
   existing.claimedAt = null;
+  existing.allowedSpeakers = [];
   ticketStore.tickets[channel.id] = existing;
   saveTickets();
+
+  await restoreUnclaimPermissions({
+    channel,
+    guild: targetGuild,
+    previousClaimerId,
+    ticketType: existing.type || (isClaimTicket(channel) ? "claim" : "support")
+  });
 
   await syncClaimMessageButton(channel, null);
 
@@ -200,7 +385,7 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
 
   return {
     ok: true,
-    content: `🔓 Ticket unclaimed by ${user}. Another staff member can now claim it.`
+    content: `🔓 Ticket unclaimed by ${user}. Staff can now speak and claim this ticket again.`
   };
 }
 
@@ -335,6 +520,7 @@ module.exports = {
   buildClaimRow,
   claimTicket,
   unclaimTicket,
+  setTicketSpeaker,
   isClaimTicket,
   buildVouchCheckPayload,
   handleVouchCheckButton
