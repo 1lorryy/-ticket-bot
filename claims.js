@@ -2,7 +2,8 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder
+  EmbedBuilder,
+  PermissionFlagsBits
 } = require("discord.js");
 const { VOUCH_CHANNEL_ID, ticketStore, saveTickets } = require("./config");
 const { resolveOpenerId } = require("./permissions");
@@ -16,38 +17,37 @@ try {
 
 const BOT_NAME = process.env.BOT_NAME || "World Health Organisation";
 
-function resolveGuildVouchChannelId(guildId) {
-  if (guildId && guildConfig) {
-    const cfg =
-      typeof guildConfig.getGuildConfig === "function"
-        ? guildConfig.getGuildConfig(guildId)
-        : null;
-    if (cfg?.vouchChannelId) return cfg.vouchChannelId;
+function getSafeGuildConfig(guildId) {
+  if (!guildId || !guildConfig || typeof guildConfig.getGuildConfig !== "function") {
+    return null;
   }
+  return guildConfig.getGuildConfig(guildId);
+}
+
+function resolveGuildVouchChannelId(guildId) {
+  const cfg = getSafeGuildConfig(guildId);
+  if (cfg?.vouchChannelId) return cfg.vouchChannelId;
   return VOUCH_CHANNEL_ID || null;
 }
 
 function resolveGuildLogChannelId(guildId) {
-  if (guildId && guildConfig) {
-    const cfg =
-      typeof guildConfig.getGuildConfig === "function"
-        ? guildConfig.getGuildConfig(guildId)
-        : null;
-    return cfg?.ticketLogChannelId || cfg?.logChannelId || null;
-  }
-  return null;
+  const cfg = getSafeGuildConfig(guildId);
+  return cfg?.ticketLogChannelId || cfg?.logsChannelId || cfg?.modLogChannelId || null;
 }
 
 function resolveGuildStaffRoleIds(guildId, ticketType = "support") {
-  if (!guildId || !guildConfig || typeof guildConfig.getGuildConfig !== "function") {
-    return [];
-  }
-  const cfg = guildConfig.getGuildConfig(guildId);
+  const cfg = getSafeGuildConfig(guildId);
   if (!cfg) return [];
 
   const roleIds = new Set();
   if (Array.isArray(cfg.staffRoleIds)) {
     cfg.staffRoleIds.forEach((id) => id && roleIds.add(id));
+  }
+  if (Array.isArray(cfg.adminRoleIds)) {
+    cfg.adminRoleIds.forEach((id) => id && roleIds.add(id));
+  }
+  if (Array.isArray(cfg.managerRoleIds)) {
+    cfg.managerRoleIds.forEach((id) => id && roleIds.add(id));
   }
   if (cfg.staffRoleId) roleIds.add(cfg.staffRoleId);
   if (cfg.supportRoleId) roleIds.add(cfg.supportRoleId);
@@ -56,6 +56,30 @@ function resolveGuildStaffRoleIds(guildId, ticketType = "support") {
     cfg.hosterRoleIds.forEach((id) => id && roleIds.add(id));
   }
   return [...roleIds];
+}
+
+async function isTicketAdminActor(guild, actor) {
+  if (!guild || !actor) return false;
+
+  const member =
+    guild.members.cache.get(actor.id) ||
+    (await guild.members.fetch(actor.id).catch(() => null));
+  if (!member) return false;
+
+  if (
+    member.permissions?.has(PermissionFlagsBits.Administrator) ||
+    member.permissions?.has(PermissionFlagsBits.ManageGuild)
+  ) {
+    return true;
+  }
+
+  const cfg = getSafeGuildConfig(guild.id);
+  const adminRoleIds = new Set([
+    ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
+    ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : [])
+  ]);
+
+  return member.roles?.cache?.some((r) => adminRoleIds.has(r.id)) || false;
 }
 
 async function applyClaimPermissions({ channel, guild, openerId, claimerId, ticketType }) {
@@ -159,10 +183,13 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
     };
   }
 
-  if (existing.claimedById !== actor.id) {
+  const isClaimer = existing.claimedById === actor.id;
+  const isAdmin = await isTicketAdminActor(guild || channel?.guild, actor);
+
+  if (!isClaimer && !isAdmin) {
     return {
       ok: false,
-      error: `❌ Only the ticket claimer (<@${existing.claimedById}>) can change who can speak.`
+      error: `❌ Only the ticket claimer (<@${existing.claimedById}>) or an admin can change who can speak.`
     };
   }
 
@@ -174,13 +201,22 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
     };
   }
 
-  await channel.permissionOverwrites.edit(targetUser.id, {
-    ViewChannel: true,
-    SendMessages: allowSpeak,
-    ReadMessageHistory: true,
-    AttachFiles: allowSpeak,
-    EmbedLinks: allowSpeak
-  });
+  try {
+    await channel.permissionOverwrites.edit(targetUser.id, {
+      ViewChannel: true,
+      SendMessages: allowSpeak,
+      ReadMessageHistory: true,
+      AttachFiles: allowSpeak,
+      EmbedLinks: allowSpeak
+    });
+  } catch (err) {
+    console.error("❌ Failed to update speaker channel overwrite:", err);
+    return {
+      ok: false,
+      error:
+        "❌ Could not update channel permissions for that user. Make sure the bot has **Manage Roles** in this channel/category."
+    };
+  }
 
   if (!Array.isArray(existing.allowedSpeakers)) existing.allowedSpeakers = [];
   if (allowSpeak) {
@@ -346,11 +382,12 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
   }
 
   const previousClaimerId = existing.claimedById;
+  const isAdmin = await isTicketAdminActor(targetGuild, user);
 
-  if (previousClaimerId !== user.id && !force) {
+  if (previousClaimerId !== user.id && !isAdmin && !force) {
     return {
       ok: false,
-      error: `❌ Only <@${previousClaimerId}> can unclaim this ticket.`
+      error: `❌ Only <@${previousClaimerId}> or an admin can unclaim this ticket.`
     };
   }
 
