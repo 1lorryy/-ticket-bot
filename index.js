@@ -29,6 +29,19 @@ const { handleVouchMessage } = require("./vouchCounter");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
+function resolvePanelOpenType(customId) {
+  if (!customId || !customId.startsWith("tkt_open_")) return null;
+  const raw = customId.slice("tkt_open_".length).trim();
+  if (!raw) return null;
+
+  if (raw === "support") return "support";
+  if (raw === "claim" || raw === "claims") return "claim";
+  if (raw === "purchases" || raw === "purchase") return "purchases";
+
+  // Supports custom panel buttons like btn_4_billing or btn_5_partner
+  return customId;
+}
+
 async function sendGuildAuditLog(guild, embed) {
   if (!guild || !embed) return;
   try {
@@ -111,7 +124,7 @@ client.on("guildCreate", async (guild) => {
       .setDescription(
         `**${ACTIVE_BOT_NAME}** is ready and using isolated per-server settings.\n` +
           `• **Default Prefix:** \`${cfg.prefix}\`\n` +
-          `• Use \`/ticketsetup\` or \`${cfg.prefix}tsetup\` to configure roles, categories, vouches, and logs.\n` +
+          `• Use \`/ticketsetup\` or \`${cfg.prefix}tsetup\` to configure roles, panel buttons, categories, vouches, and logs.\n` +
           `• Use \`/tcommands\` or \`${cfg.prefix}tcommands\` to browse all commands.`
       )
       .setFooter({ text: ACTIVE_BOT_NAME })
@@ -261,24 +274,21 @@ client.on("interactionCreate", async (interaction) => {
         return interaction.reply({ content: res.content });
       }
 
-      let type = null;
-      if (id.includes("support")) type = "support";
-      else if (id.includes("claim")) type = "claim";
-      else if (id.includes("purchase")) type = "purchases";
-
-      if (!type) return;
+      const panelType = resolvePanelOpenType(id);
+      if (!panelType) return;
 
       await interaction.deferReply({ ephemeral: true });
-      const ticketChannel = await createTicketChannel({ guild, user, type });
+      const ticketChannel = await createTicketChannel({ guild, user, type: panelType });
 
       if (ticketChannel) {
+        const logLabel = ticketChannel.name.split("-")[0] || panelType;
         await sendGuildAuditLog(
           guild,
           new EmbedBuilder()
             .setTitle("🎫 Ticket Created")
             .setColor(0x23a559)
             .addFields(
-              { name: "Type", value: `\`${type}\``, inline: true },
+              { name: "Type", value: `\`${logLabel}\``, inline: true },
               { name: "Opened By", value: `${user} (\`${user.id}\`)`, inline: true },
               { name: "Channel", value: `${ticketChannel}`, inline: true }
             )
