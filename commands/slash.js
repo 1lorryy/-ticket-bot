@@ -1,5 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require("discord.js");
-const { BOT_NAME } = require("../config");
+const { BOT_NAME, ticketStore } = require("../config");
 const { getGuildConfig } = require("../guildConfig");
 const {
   isTicketChannel,
@@ -10,6 +10,7 @@ const {
 const {
   claimTicket,
   unclaimTicket,
+  setTicketSpeaker,
   isClaimTicket,
   buildVouchCheckPayload
 } = require("../claims");
@@ -83,7 +84,19 @@ const slashCommands = [
     .setDescription("Claim the current ticket"),
   new SlashCommandBuilder()
     .setName("unclaim")
-    .setDescription("Unclaim the current ticket (only works for the claimer)")
+    .setDescription("Unclaim the current ticket (only works for the claimer)"),
+  new SlashCommandBuilder()
+    .setName("speak")
+    .setDescription("Allow a user to write in a claimed ticket (claimer only)")
+    .addUserOption((opt) =>
+      opt.setName("user").setDescription("User to grant speaking permission").setRequired(true)
+    ),
+  new SlashCommandBuilder()
+    .setName("unspeak")
+    .setDescription("Set a user back to view-only in a claimed ticket (claimer only)")
+    .addUserOption((opt) =>
+      opt.setName("user").setDescription("User to restrict to view-only").setRequired(true)
+    )
 ];
 
 async function handleSlashCommand(interaction) {
@@ -135,105 +148,5 @@ async function handleSlashCommand(interaction) {
     const targetUser = interaction.options.getUser("user", true);
     const res = await addUserToTicket({ channel, guild, targetUser, addedBy: user });
     if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
-    return interaction.reply({ content: `✅ Added ${targetUser} to ${channel}.` });
-  }
 
-  if (cmd === "rename") {
-    if (!isTicketStaff(member, channel)) {
-      return interaction.reply({
-        content: "❌ Only staff members can rename tickets.",
-        ephemeral: true
-      });
-    }
-    const rawName = interaction.options.getString("name", true);
-    const cleanName = rawName
-      .toLowerCase()
-      .replace(/\s+/g, "-")
-      .replace(/[^a-z0-9-_]/g, "")
-      .slice(0, 90);
-    if (!cleanName) {
-      return interaction.reply({ content: "❌ Invalid channel name.", ephemeral: true });
-    }
-    const previousName = channel.name;
-    await channel.setName(cleanName);
-
-    await sendSlashAuditLog(
-      guild,
-      "✏️ Ticket Renamed",
-      `Ticket channel renamed by ${user} (\`${user.id}\`).`,
-      [
-        { name: "Before", value: `\`#${previousName}\``, inline: true },
-        { name: "After", value: `${channel} (\`#${cleanName}\`)`, inline: true }
-      ]
-    );
-
-    return interaction.reply({ content: `✏️ Renamed ticket to **#${cleanName}**.` });
-  }
-
-  if (cmd === "close") {
-    if (!isTicketStaff(member, channel)) {
-      return interaction.reply({
-        content: "❌ Only staff members can close tickets.",
-        ephemeral: true
-      });
-    }
-    const reason = (interaction.options.getString("reason") || "").trim() || "No reason provided";
-
-    if (isClaimTicket(channel)) {
-      channel._pendingCloseReason = reason;
-      channel._pendingCloseMethod = "Slash Command";
-      const vouchPayload = await buildVouchCheckPayload(channel, guild);
-      return interaction.reply(vouchPayload);
-    }
-
-    await interaction.reply({ content: "🔒 Closing ticket...", ephemeral: true });
-    return closeTicketChannel({
-      channel,
-      guild,
-      closedBy: user,
-      reason,
-      method: "Slash Command"
-    });
-  }
-
-  if (cmd === "claim") {
-    if (!isTicketStaff(member, channel)) {
-      return interaction.reply({
-        content: "❌ Only staff members can claim tickets.",
-        ephemeral: true
-      });
-    }
-    const res = await claimTicket({ channel, guild, user });
-    if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
-
-    await sendSlashAuditLog(
-      guild,
-      "🙋 Ticket Claimed",
-      `Ticket ${channel} claimed by ${user} (\`${user.id}\`).`
-    );
-    return interaction.reply({ embeds: [res.embed] });
-  }
-
-  if (cmd === "unclaim") {
-    if (!isTicketStaff(member, channel)) {
-      return interaction.reply({
-        content: "❌ Only staff members can manage ticket claims.",
-        ephemeral: true
-      });
-    }
-    const res = await unclaimTicket({ channel, guild, user });
-    if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
-
-    await sendSlashAuditLog(
-      guild,
-      "🔓 Ticket Unclaimed",
-      `Ticket ${channel} unclaimed by ${user} (\`${user.id}\`).`
-    );
-    return interaction.reply({ content: res.content });
-  }
-}
-
-module.exports = {
-  slashCommands,
-  handleSlashCommand
-};
+    const ticketData = ticketStore.tickets[channel.id];
