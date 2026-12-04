@@ -35,9 +35,12 @@ const ALLOWED_CATEGORY_IDS = Array.from(
   new Set(Object.values(TICKET_CATEGORIES).filter(Boolean))
 );
 
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : __dirname;
+const RAW_DATA_DIR =
+  process.env.DATA_DIR ||
+  process.env.RAILWAY_VOLUME_MOUNT_PATH ||
+  (fs.existsSync("/data") ? "/data" : __dirname);
+
+const DATA_DIR = path.resolve(RAW_DATA_DIR);
 
 const TICKETS_FILE = process.env.TICKET_DATA_FILE
   ? path.resolve(process.env.TICKET_DATA_FILE)
@@ -45,6 +48,7 @@ const TICKETS_FILE = process.env.TICKET_DATA_FILE
 
 const DEFAULT_STORE = {
   tickets: {},
+  guilds: {},
   counter: 0,
   vouchCount: 787,
   lastRenamedVouchCount: 787
@@ -54,6 +58,7 @@ function normalizeStore(parsed) {
   const src = parsed && typeof parsed === "object" ? parsed : {};
   return {
     tickets: src.tickets && typeof src.tickets === "object" ? src.tickets : {},
+    guilds: src.guilds && typeof src.guilds === "object" ? src.guilds : {},
     counter: typeof src.counter === "number" && Number.isFinite(src.counter) ? src.counter : 0,
     vouchCount:
       typeof src.vouchCount === "number" && Number.isFinite(src.vouchCount) ? src.vouchCount : 787,
@@ -84,7 +89,7 @@ function loadTickets() {
       return normalizeStore(backup);
     }
 
-    return { ...DEFAULT_STORE, tickets: {} };
+    return { ...DEFAULT_STORE, tickets: {}, guilds: {} };
   } catch (err) {
     console.error(`❌ Failed to load ${TICKETS_FILE}, trying backup...`, err);
     try {
@@ -96,11 +101,12 @@ function loadTickets() {
     } catch (bakErr) {
       console.error("❌ Failed to load backup file as well:", bakErr);
     }
-    return { ...DEFAULT_STORE, tickets: {} };
+    return { ...DEFAULT_STORE, tickets: {}, guilds: {} };
   }
 }
 
 const ticketStore = loadTickets();
+console.log(`💾 Ticket & guild storage path: ${TICKETS_FILE} (guilds loaded: ${Object.keys(ticketStore.guilds).length})`);
 
 function saveTickets() {
   try {
