@@ -9,7 +9,9 @@ const {
   getGuildConfig,
   setGuildConfig,
   addGuildStaffRole,
-  removeGuildStaffRole
+  removeGuildStaffRole,
+  addGuildAdminRole,
+  removeGuildAdminRole
 } = require("./guildConfig");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
@@ -77,6 +79,7 @@ function formatConfigEmbed(guild, cfg) {
       "Saved automatically per server and preserved across restarts and redeploys.\n\n" +
         `**Prefix:** \`${prefix}\`\n` +
         `**Staff Roles:** ${fmtRoles(cfg.staffRoleIds)}\n` +
+        `**Admin Roles (Full Override):** ${fmtRoles(cfg.adminRoleIds)}\n` +
         `**Ping Role:** ${fmtRole(cfg.pingRoleId)}\n` +
         `**Hoster Role (Claims only):** ${fmtRole(cfg.hosterRoleId)}\n` +
         `**Vouch Role:** ${fmtRole(cfg.vouchRoleId)}\n` +
@@ -126,6 +129,22 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
       .setDescription("Remove a role from ticket staff roles")
       .addRoleOption((opt) =>
         opt.setName("role").setDescription("Staff role to remove").setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("adminrole")
+      .setDescription("Add a ticket admin role (can use /speak, /unspeak & /unclaim on any ticket)")
+      .addRoleOption((opt) =>
+        opt.setName("role").setDescription("Admin role").setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("removeadminrole")
+      .setDescription("Remove a role from ticket admin roles")
+      .addRoleOption((opt) =>
+        opt.setName("role").setDescription("Admin role to remove").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
@@ -280,6 +299,28 @@ async function handleTicketSetupSlash(interaction) {
     await sendConfigAuditLog(guild, updated, user, `Removed staff role ${role} (\`${role.id}\`).`);
     return interaction.reply({
       content: `✅ Removed ${role} from ticket staff roles.`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "adminrole") {
+    const role = interaction.options.getRole("role", true);
+    const updated = addGuildAdminRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, user, `Added ticket admin role ${role} (\`${role.id}\`).`);
+    return interaction.reply({
+      content: `✅ Added ${role} as a ticket admin role (full speaker & unclaim override).`,
+      embeds: [formatConfigEmbed(guild, updated)],
+      ephemeral: true
+    });
+  }
+
+  if (sub === "removeadminrole") {
+    const role = interaction.options.getRole("role", true);
+    const updated = removeGuildAdminRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, user, `Removed ticket admin role ${role} (\`${role.id}\`).`);
+    return interaction.reply({
+      content: `✅ Removed ${role} from ticket admin roles.`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -466,6 +507,36 @@ async function handleTicketSetupPrefix(message, args) {
     return true;
   }
 
+  if (sub === "adminrole" || sub === "admin") {
+    const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
+    if (!role) {
+      await message.reply(`❌ Usage: \`${p}tsetup adminrole @Role\``);
+      return true;
+    }
+    const updated = addGuildAdminRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, author, `Added ticket admin role ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Added ${role} as a ticket admin role (full speaker & unclaim override).`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
+  if (sub === "removeadminrole" || sub === "removeadmin") {
+    const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
+    if (!role) {
+      await message.reply(`❌ Usage: \`${p}tsetup removeadminrole @Role\``);
+      return true;
+    }
+    const updated = removeGuildAdminRole(guild.id, role.id);
+    await sendConfigAuditLog(guild, updated, author, `Removed ticket admin role ${role} (\`${role.id}\`).`);
+    await message.reply({
+      content: `✅ Removed ${role} from ticket admin roles.`,
+      embeds: [formatConfigEmbed(guild, updated)]
+    });
+    return true;
+  }
+
   if (sub === "pingrole") {
     const role = message.mentions.roles.first() || guild.roles.cache.get(args[1]);
     if (!role) {
@@ -597,7 +668,7 @@ async function handleTicketSetupPrefix(message, args) {
   }
 
   await message.reply(
-    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup vouchrole @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouchlog [#channel]\`, \`${p}tsetup modlog [#channel]\`, \`${p}tsetup category <support|claim|purchases> <categoryId>\`, \`${p}tsetup vouch [#channel] [count]\``
+    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup adminrole @Role\`, \`${p}tsetup removeadminrole @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup vouchrole @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouchlog [#channel]\`, \`${p}tsetup modlog [#channel]\`, \`${p}tsetup category <support|claim|purchases> <categoryId>\`, \`${p}tsetup vouch [#channel] [count]\``
   );
   return true;
 }
