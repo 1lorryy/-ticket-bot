@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require("discord.js");
-const { BOT_NAME, PREFIX } = require("../config");
+const { BOT_NAME, PREFIX, ticketStore } = require("../config");
 const { getGuildConfig } = require("../guildConfig");
 const {
   isTicketChannel,
@@ -10,6 +10,7 @@ const {
 const {
   claimTicket,
   unclaimTicket,
+  setTicketSpeaker,
   isClaimTicket,
   buildVouchCheckPayload
 } = require("../claims");
@@ -84,7 +85,7 @@ async function handlePrefixCommand(message, client) {
     return channel.send(buildTicketPanelPayload(guild));
   }
 
-  if (!["add", "rename", "close", "claim", "unclaim"].includes(cmd)) return;
+  if (!["add", "rename", "close", "claim", "unclaim", "speak", "unspeak"].includes(cmd)) return;
 
   if (!isTicketChannel(channel)) {
     return message.reply("❌ This command can only be used inside a ticket channel.");
@@ -107,6 +108,23 @@ async function handlePrefixCommand(message, client) {
 
     const res = await addUserToTicket({ channel, guild, targetUser, addedBy: author });
     if (!res.ok) return message.reply(res.error);
+
+    const ticketData = ticketStore.tickets[channel.id];
+    if (ticketData?.claimedById) {
+      await channel.permissionOverwrites
+        .edit(targetUser.id, {
+          ViewChannel: true,
+          SendMessages: false,
+          ReadMessageHistory: true
+        })
+        .catch(() => null);
+
+      return message.reply(
+        `✅ Added ${targetUser} to ${channel}.\n` +
+          `💡 **Reminder:** This ticket is claimed by <@${ticketData.claimedById}>, so **${targetUser.username}** is currently view-only. Run \`${activePrefix}speak @${targetUser.username}\` to let them write.`
+      );
+    }
+
     return message.reply(`✅ Added ${targetUser} to ${channel}.`);
   }
 
@@ -195,6 +213,30 @@ async function handlePrefixCommand(message, client) {
       "🔓 Ticket Unclaimed",
       `Ticket ${channel} unclaimed by ${author} (\`${author.id}\`).`
     );
+    return message.reply(res.content);
+  }
+
+  if (cmd === "speak" || cmd === "unspeak") {
+    const rawTarget = args[0]?.replace(/[<@!>]/g, "");
+    const targetUser =
+      message.mentions.users.first() ||
+      (rawTarget ? await client.users.fetch(rawTarget).catch(() => null) : null);
+
+    if (!targetUser) {
+      return message.reply(
+        `❌ Usage: \`${activePrefix}${cmd} @user\` or \`${activePrefix}${cmd} userId\``
+      );
+    }
+
+    const res = await setTicketSpeaker({
+      channel,
+      guild,
+      actor: author,
+      targetUser,
+      allowSpeak: cmd === "speak"
+    });
+    if (!res.ok) return message.reply(res.error);
+
     return message.reply(res.content);
   }
 }
