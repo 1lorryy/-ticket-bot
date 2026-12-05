@@ -20,6 +20,7 @@ const {
 } = require("./config");
 const {
   slugifyType,
+  PRIMARY_GUILD_ID,
   getGuildConfig,
   resolveCategoryForGuild,
   persistStoreSafely
@@ -35,35 +36,67 @@ const STYLE_MAP = {
   Danger: ButtonStyle.Danger
 };
 
+function isPrimaryGuild(guild) {
+  return Boolean(guild && PRIMARY_GUILD_ID && guild.id === PRIMARY_GUILD_ID);
+}
+
 function resolveGuildPanelSettings(guild) {
   const cfg = guild ? getGuildConfig(guild.id) : null;
+  const isPrimary = isPrimaryGuild(guild);
   const prefix = cfg?.prefix || PREFIX || "?";
-  const pingRoleId = cfg?.pingRoleId || TICKET_PING_ROLE_ID || null;
-  const hosterRoleId = cfg?.hosterRoleId || HOSTER_ROLE_ID || null;
+
+  // Only fall back to hardcoded defaults inside the primary guild so other servers
+  // never inherit role/category IDs that do not exist in their guild.
+  const pingRoleId =
+    cfg?.pingRoleId ||
+    process.env.TICKET_PING_ROLE_ID ||
+    (isPrimary ? TICKET_PING_ROLE_ID : null) ||
+    null;
+
+  const hosterRoleId =
+    cfg?.hosterRoleId ||
+    process.env.HOSTER_ROLE_ID ||
+    (isPrimary ? HOSTER_ROLE_ID : null) ||
+    null;
+
   const claimCategoryId =
     cfg?.categories?.claim ||
     (guild ? resolveCategoryForGuild(guild, "claim") : null) ||
-    CLAIM_CATEGORY_ID ||
+    process.env.CLAIM_CATEGORY_ID ||
+    (isPrimary ? CLAIM_CATEGORY_ID : null) ||
     null;
 
-  const staffRoleIds = new Set(
-    [
-      cfg?.staffRoleId,
-      ...(Array.isArray(cfg?.staffRoleIds) ? cfg.staffRoleIds : []),
-      ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
-      ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : []),
-      STAFF_ROLE_ID,
-      ...(Array.isArray(STAFF_ROLE_IDS) ? STAFF_ROLE_IDS : [])
-    ].filter(Boolean)
+  const rawStaffCandidates = [
+    cfg?.staffRoleId,
+    ...(Array.isArray(cfg?.staffRoleIds) ? cfg.staffRoleIds : []),
+    ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
+    ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : [])
+  ];
+
+  if (process.env.STAFF_ROLE_ID) rawStaffCandidates.push(process.env.STAFF_ROLE_ID);
+  if (isPrimary) {
+    if (STAFF_ROLE_ID) rawStaffCandidates.push(STAFF_ROLE_ID);
+    if (Array.isArray(STAFF_ROLE_IDS)) rawStaffCandidates.push(...STAFF_ROLE_IDS);
+  }
+
+  const staffRoleIds = Array.from(
+    new Set(
+      rawStaffCandidates
+        .map((id) => (typeof id === "string" ? id.trim() : ""))
+        .filter((id) => /^\d{17,20}$/.test(id))
+    )
   );
 
   return {
     cfg,
+    isPrimary,
     prefix,
-    pingRoleId,
-    hosterRoleId,
-    claimCategoryId,
-    staffRoleIds: [...staffRoleIds]
+    pingRoleId: /^\d{17,20}$/.test(String(pingRoleId || "")) ? String(pingRoleId) : null,
+    hosterRoleId: /^\d{17,20}$/.test(String(hosterRoleId || "")) ? String(hosterRoleId) : null,
+    claimCategoryId: /^\d{17,20}$/.test(String(claimCategoryId || ""))
+      ? String(claimCategoryId)
+      : null,
+    staffRoleIds
   };
 }
 
@@ -122,33 +155,34 @@ function buildTicketPanelPayload(guild = null) {
     )
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Ticket System` });
 
-  const panelRow = new ActionRowBuilder().addComponents(
-    buttons.map((btn) => {
-      // Keep legacy customIds for default 3 types so existing handlers work seamlessly
-      const customId = ["support", "claim", "purchases"].includes(btn.id)
-        ? `tkt_open_${btn.id}`
-        : `tkt_open_btn_${btn.slot}_${btn.id}`;
+  const buttonComponents = buttons.map((btn) => {
+    const customId = ["support", "claim", "purchases"].includes(btn.id)
+      ? `tkt_open_${btn.id}`
+      : `tkt_open_btn_${btn.slot}_${btn.id}`;
 
-      const builder = new ButtonBuilder()
-        .setCustomId(customId)
-        .setLabel(btn.label)
-        .setStyle(STYLE_MAP[btn.style] || ButtonStyle.Primary);
+    const builder = new ButtonBuilder()
+      .setCustomId(customId)
+      .setLabel(btn.label)
+      .setStyle(STYLE_MAP[btn.style] || ButtonStyle.Primary);
 
-      if (btn.emoji) {
-        builder.setEmoji(btn.emoji);
-      }
-      return builder;
-    })
-  );
+    if (btn.emoji) {
+      builder.setEmoji(btn.emoji);
+    }
+    return builder;
+  });
 
-  return { embeds: [panelEmbed], components: [panelRow] };
+  const components = [];
+  for (let i = 0; i < buttonComponents.length; i += 5) {
+    components.push(new ActionRowBuilder().addComponents(buttonComponents.slice(i, i + 5)));
+  }
+
+  return { embeds: [panelEmbed], components };
 }
 
 function resolveButtonConfig(cfg, typeOrCustomId) {
   const raw = String(typeOrCustomId || "support").trim();
   const buttons = Array.isArray(cfg?.panelButtons) ? cfg.panelButtons : [];
 
-  // Match dynamic button IDs like tkt_open_btn_4_billing or btn_4_billing
   const slotMatch = raw.match(/btn_(\d+)(?:_([a-z0-9-]+))?/i);
   if (slotMatch) {
     const slot = Number(slotMatch[1]);
@@ -173,11 +207,34 @@ function resolveButtonConfig(cfg, typeOrCustomId) {
   };
 }
 
+async function resolveValidRoleId(guild, roleId) {
+  if (!guild || !roleId) return null;
+  const id = String(roleId).trim();
+  if (!/^\d{17,20}$/.test(id)) return null;
+  if (guild.roles.cache.has(id)) return id;
+  const fetched = await guild.roles.fetch(id).catch(() => null);
+  return fetched ? fetched.id : null;
+}
+
+async function resolveValidCategoryId(guild, categoryId) {
+  if (!guild || !categoryId) return null;
+  const id = String(categoryId).trim();
+  if (!/^\d{17,20}$/.test(id)) return null;
+  const cached = guild.channels.cache.get(id);
+  if (cached && cached.type === ChannelType.GuildCategory) return cached.id;
+  const fetched = await guild.channels.fetch(id).catch(() => null);
+  return fetched && fetched.type === ChannelType.GuildCategory ? fetched.id : null;
+}
+
 async function createTicketChannel({ guild, user, type }) {
   if (!guild || !user) return null;
 
+  // Ensure opener is cached in the guild so user permission overwrite never fails
+  await guild.members.fetch(user.id).catch(() => null);
+
   const {
     cfg,
+    isPrimary,
     prefix,
     pingRoleId,
     hosterRoleId,
@@ -189,12 +246,14 @@ async function createTicketChannel({ guild, user, type }) {
   const normalizedType = btnCfg.id || "support";
   const displayLabel = btnCfg.label || normalizedType;
 
-  const categoryId =
+  const rawCategoryId =
     btnCfg.categoryId ||
     resolveCategoryForGuild(guild, normalizedType) ||
     cfg?.categories?.[normalizedType] ||
-    TICKET_CATEGORIES?.[normalizedType] ||
+    (isPrimary ? TICKET_CATEGORIES?.[normalizedType] : null) ||
     null;
+
+  const categoryId = await resolveValidCategoryId(guild, rawCategoryId);
 
   if (!ticketStore.tickets || typeof ticketStore.tickets !== "object") {
     ticketStore.tickets = {};
@@ -226,10 +285,11 @@ async function createTicketChannel({ guild, user, type }) {
 
   const grantedRoleIds = new Set();
 
-  if (pingRoleId) {
-    grantedRoleIds.add(pingRoleId);
+  const validPingRoleId = await resolveValidRoleId(guild, pingRoleId);
+  if (validPingRoleId && !grantedRoleIds.has(validPingRoleId)) {
+    grantedRoleIds.add(validPingRoleId);
     permissionOverwrites.push({
-      id: pingRoleId,
+      id: validPingRoleId,
       allow: [
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.SendMessages,
@@ -240,10 +300,11 @@ async function createTicketChannel({ guild, user, type }) {
   }
 
   for (const roleId of staffRoleIds) {
-    if (!roleId || grantedRoleIds.has(roleId)) continue;
-    grantedRoleIds.add(roleId);
+    const validRoleId = await resolveValidRoleId(guild, roleId);
+    if (!validRoleId || grantedRoleIds.has(validRoleId)) continue;
+    grantedRoleIds.add(validRoleId);
     permissionOverwrites.push({
-      id: roleId,
+      id: validRoleId,
       allow: [
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.SendMessages,
@@ -252,16 +313,16 @@ async function createTicketChannel({ guild, user, type }) {
     });
   }
 
-  // Only grant Hoster role visibility/access on Claim tickets
   const isClaimType =
     Boolean(btnCfg.isClaim) ||
     normalizedType === "claim" ||
     (claimCategoryId && categoryId === claimCategoryId);
 
-  if (isClaimType && hosterRoleId && !grantedRoleIds.has(hosterRoleId)) {
-    grantedRoleIds.add(hosterRoleId);
+  const validHosterRoleId = await resolveValidRoleId(guild, hosterRoleId);
+  if (isClaimType && validHosterRoleId && !grantedRoleIds.has(validHosterRoleId)) {
+    grantedRoleIds.add(validHosterRoleId);
     permissionOverwrites.push({
-      id: hosterRoleId,
+      id: validHosterRoleId,
       allow: [
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.SendMessages,
@@ -319,8 +380,8 @@ async function createTicketChannel({ guild, user, type }) {
       .setStyle(ButtonStyle.Danger)
   );
 
-  const pingContent = pingRoleId ? `${user} <@&${pingRoleId}>` : `${user}`;
-  const allowedRoles = pingRoleId ? [pingRoleId] : [];
+  const pingContent = validPingRoleId ? `${user} <@&${validPingRoleId}>` : `${user}`;
+  const allowedRoles = validPingRoleId ? [validPingRoleId] : [];
 
   await ticketChannel.send({
     content: pingContent,
