@@ -67,8 +67,10 @@ async function isTicketAdminActor(guild, actor) {
   if (!member) return false;
 
   if (
+    guild.ownerId === actor.id ||
     member.permissions?.has(PermissionFlagsBits.Administrator) ||
-    member.permissions?.has(PermissionFlagsBits.ManageGuild)
+    member.permissions?.has(PermissionFlagsBits.ManageGuild) ||
+    member.permissions?.has(PermissionFlagsBits.ManageChannels)
   ) {
     return true;
   }
@@ -85,28 +87,54 @@ async function isTicketAdminActor(guild, actor) {
 async function applyClaimPermissions({ channel, guild, openerId, claimerId, ticketType }) {
   if (!channel || !guild) return;
 
+  // Ensure opener & claimer members are cached so user overwrites never fail
+  if (openerId) await guild.members.fetch(openerId).catch(() => null);
+  if (claimerId) await guild.members.fetch(claimerId).catch(() => null);
+
+  const cfg = getSafeGuildConfig(guild.id);
+  const adminRoleIds = new Set(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []);
   const staffRoleIds = resolveGuildStaffRoleIds(guild.id, ticketType);
 
-  // Lock staff roles to view-only while claimed
+  // Prevent "This is a threads only channel" by explicitly disabling thread creation/posting
+  // on @everyone and view-only staff roles while keeping ViewChannel true.
+  await channel.permissionOverwrites
+    .edit(guild.id, {
+      ViewChannel: false,
+      SendMessages: false,
+      CreatePublicThreads: false,
+      CreatePrivateThreads: false,
+      SendMessagesInThreads: false
+    })
+    .catch(() => null);
+
   for (const roleId of staffRoleIds) {
+    if (!guild.roles.cache.has(roleId)) continue;
+    const isAdminRole = adminRoleIds.has(roleId);
     await channel.permissionOverwrites
       .edit(roleId, {
         ViewChannel: true,
-        SendMessages: false,
-        ReadMessageHistory: true
+        SendMessages: isAdminRole,
+        ReadMessageHistory: true,
+        CreatePublicThreads: false,
+        CreatePrivateThreads: false,
+        SendMessagesInThreads: isAdminRole
       })
       .catch(() => null);
   }
 
-  // Also catch any non-everyone role overwrites currently on the channel
+  // Also lock any other non-everyone role overwrites currently on the channel
   for (const [id, overwrite] of channel.permissionOverwrites.cache) {
-    if (id === guild.id) continue; // skip @everyone
+    if (id === guild.id) continue;
     if (overwrite.type === 0 && !staffRoleIds.includes(id)) {
+      const isAdminRole = adminRoleIds.has(id);
       await channel.permissionOverwrites
         .edit(id, {
           ViewChannel: true,
-          SendMessages: false,
-          ReadMessageHistory: true
+          SendMessages: isAdminRole,
+          ReadMessageHistory: true,
+          CreatePublicThreads: false,
+          CreatePrivateThreads: false,
+          SendMessagesInThreads: isAdminRole
         })
         .catch(() => null);
     }
@@ -120,9 +148,12 @@ async function applyClaimPermissions({ channel, guild, openerId, claimerId, tick
         SendMessages: true,
         ReadMessageHistory: true,
         AttachFiles: true,
-        EmbedLinks: true
+        EmbedLinks: true,
+        CreatePublicThreads: false,
+        CreatePrivateThreads: false,
+        SendMessagesInThreads: true
       })
-      .catch(() => null);
+      .catch((err) => console.error("❌ Failed setting opener overwrite:", err));
   }
 
   // Ensure claimer can speak
@@ -133,9 +164,12 @@ async function applyClaimPermissions({ channel, guild, openerId, claimerId, tick
         SendMessages: true,
         ReadMessageHistory: true,
         AttachFiles: true,
-        EmbedLinks: true
+        EmbedLinks: true,
+        CreatePublicThreads: false,
+        CreatePrivateThreads: false,
+        SendMessagesInThreads: true
       })
-      .catch(() => null);
+      .catch((err) => console.error("❌ Failed setting claimer overwrite:", err));
   }
 }
 
@@ -144,13 +178,16 @@ async function restoreUnclaimPermissions({ channel, guild, previousClaimerId, ti
 
   const staffRoleIds = resolveGuildStaffRoleIds(guild.id, ticketType);
 
-  // Restore SendMessages for staff roles
   for (const roleId of staffRoleIds) {
+    if (!guild.roles.cache.has(roleId)) continue;
     await channel.permissionOverwrites
       .edit(roleId, {
         ViewChannel: true,
         SendMessages: true,
-        ReadMessageHistory: true
+        ReadMessageHistory: true,
+        CreatePublicThreads: false,
+        CreatePrivateThreads: false,
+        SendMessagesInThreads: true
       })
       .catch(() => null);
   }
@@ -162,19 +199,22 @@ async function restoreUnclaimPermissions({ channel, guild, previousClaimerId, ti
         .edit(id, {
           ViewChannel: true,
           SendMessages: true,
-          ReadMessageHistory: true
+          ReadMessageHistory: true,
+          CreatePublicThreads: false,
+          CreatePrivateThreads: false,
+          SendMessagesInThreads: true
         })
         .catch(() => null);
     }
   }
 
-  // Remove the previous claimer's personal override so role permissions govern them normally
   if (previousClaimerId) {
     await channel.permissionOverwrites.delete(previousClaimerId).catch(() => null);
   }
 }
 
 async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak = true }) {
+  const targetGuild = guild || channel?.guild;
   const existing = ticketStore.tickets[channel.id];
   if (!existing?.claimedById) {
     return {
@@ -184,7 +224,7 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
   }
 
   const isClaimer = existing.claimedById === actor.id;
-  const isAdmin = await isTicketAdminActor(guild || channel?.guild, actor);
+  const isAdmin = await isTicketAdminActor(targetGuild, actor);
 
   if (!isClaimer && !isAdmin) {
     return {
@@ -201,13 +241,20 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
     };
   }
 
+  if (targetGuild) {
+    await targetGuild.members.fetch(targetUser.id).catch(() => null);
+  }
+
   try {
     await channel.permissionOverwrites.edit(targetUser.id, {
       ViewChannel: true,
       SendMessages: allowSpeak,
       ReadMessageHistory: true,
       AttachFiles: allowSpeak,
-      EmbedLinks: allowSpeak
+      EmbedLinks: allowSpeak,
+      CreatePublicThreads: false,
+      CreatePrivateThreads: false,
+      SendMessagesInThreads: allowSpeak
     });
   } catch (err) {
     console.error("❌ Failed to update speaker channel overwrite:", err);
@@ -232,8 +279,8 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
   return {
     ok: true,
     content: allowSpeak
-      ? `🔊 **${targetUser.username}** can now write in ${channel}.`
-      : `🔇 **${targetUser.username}** is now view-only in ${channel}.`
+      ? `🔊 ${targetUser} (**${targetUser.username}**) can now write in ${channel}.`
+      : `🔇 ${targetUser} (**${targetUser.username}**) is now view-only in ${channel}.`
   };
 }
 
@@ -248,7 +295,7 @@ async function sendClaimAuditLog(guild, embed) {
   }
 }
 
-function buildClaimRow(claimedById, viewerId = null) {
+function buildClaimRow(claimedById, claimedByTag = null) {
   if (!claimedById) {
     return new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -260,33 +307,26 @@ function buildClaimRow(claimedById, viewerId = null) {
     );
   }
 
-  const isOwner = viewerId && viewerId === claimedById;
-  if (isOwner) {
-    return new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("tkt_unclaim")
-        .setLabel("Unclaim")
-        .setEmoji("🔓")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(false)
-    );
-  }
+  const labelText = claimedByTag
+    ? `Claimed by ${String(claimedByTag).slice(0, 24)} • Unclaim`
+    : "Claimed • Unclaim";
 
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId("tkt_claim")
-      .setLabel("Claimed")
-      .setEmoji("🔒")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(true)
+      .setCustomId("tkt_unclaim")
+      .setLabel(labelText)
+      .setEmoji("🔓")
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(false)
   );
 }
 
-async function syncClaimMessageButton(channel, claimedById) {
+async function syncClaimMessageAndWelcome(channel, claimedById, claimedByTag = null) {
   if (!channel?.isTextBased()) return;
-  const recent = await channel.messages.fetch({ limit: 25 }).catch(() => null);
+  const recent = await channel.messages.fetch({ limit: 30 }).catch(() => null);
   if (!recent) return;
 
+  // 1. Update the Claim / Unclaim button row so everyone sees who claimed it
   const claimMsg = recent.find(
     (m) =>
       m.author?.id === channel.client.user.id &&
@@ -299,8 +339,35 @@ async function syncClaimMessageButton(channel, claimedById) {
 
   if (claimMsg) {
     await claimMsg
-      .edit({ components: [buildClaimRow(claimedById, claimedById)] })
+      .edit({ components: [buildClaimRow(claimedById, claimedByTag)] })
       .catch(() => null);
+  }
+
+  // 2. Update the main Ticket welcome embed so the claimer is clearly shown at the top
+  const welcomeMsg = recent.find(
+    (m) =>
+      m.author?.id === channel.client.user.id &&
+      m.embeds?.length > 0 &&
+      m.components?.some((row) =>
+        row.components?.some((c) => c.customId === "tkt_close_reason")
+      )
+  );
+
+  if (welcomeMsg && welcomeMsg.embeds[0]) {
+    const updatedEmbed = EmbedBuilder.from(welcomeMsg.embeds[0]).setFields(
+      {
+        name: "🙋 Claimed By",
+        value: claimedById ? `<@${claimedById}>` : "*Unclaimed*",
+        inline: true
+      },
+      {
+        name: "🔒 Chat Mode",
+        value: claimedById ? "Claimer & Opener only (`?speak @user`)" : "All Ticket Staff",
+        inline: true
+      }
+    );
+
+    await welcomeMsg.edit({ embeds: [updatedEmbed] }).catch(() => null);
   }
 }
 
@@ -320,10 +387,12 @@ async function claimTicket({ channel, guild, user }) {
     };
   }
 
+  const claimerTag = user.username || user.tag || "Staff";
+
   existing.guildId = guild.id;
   existing.openerId = openerId;
   existing.claimedById = user.id;
-  existing.claimedByTag = user.username || user.tag;
+  existing.claimedByTag = claimerTag;
   existing.claimedAt = Date.now();
   existing.allowedSpeakers = [];
   ticketStore.tickets[channel.id] = existing;
@@ -337,14 +406,22 @@ async function claimTicket({ channel, guild, user }) {
     ticketType: existing.type || (isClaimTicket(channel) ? "claim" : "support")
   });
 
-  await syncClaimMessageButton(channel, user.id);
+  await syncClaimMessageAndWelcome(channel, user.id, claimerTag);
+
+  if (typeof channel.setTopic === "function") {
+    const baseTopic = (channel.topic || "").split("| Claimed by:")[0].trim();
+    const nextTopic = baseTopic
+      ? `${baseTopic} | Claimed by: ${claimerTag} (${user.id})`
+      : `Claimed by: ${claimerTag} (${user.id})`;
+    await channel.setTopic(nextTopic.slice(0, 1024)).catch(() => null);
+  }
 
   const claimEmbed = new EmbedBuilder()
     .setTitle("🙋 Ticket Claimed")
     .setColor(0x23a559)
     .setDescription(
-      `Your ticket will be handled by ${user}.\n` +
-        `🔒 Only ${user} and the ticket opener can write here. Use \`?speak @user\` to let others talk.`
+      `This ticket has been claimed by ${user}.\n` +
+        `🔒 Only ${user} and ${openerId ? `<@${openerId}>` : "the ticket opener"} can write here now. Other staff are view-only unless added with \`?speak @user\`.`
     )
     .setFooter({ text: BOT_NAME })
     .setTimestamp();
@@ -374,7 +451,7 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
   const existing = ticketStore.tickets[channel.id] || {};
 
   if (!existing.claimedById) {
-    await syncClaimMessageButton(channel, null);
+    await syncClaimMessageAndWelcome(channel, null, null);
     return {
       ok: false,
       error: "ℹ️ This ticket isn't currently claimed."
@@ -405,7 +482,12 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
     ticketType: existing.type || (isClaimTicket(channel) ? "claim" : "support")
   });
 
-  await syncClaimMessageButton(channel, null);
+  await syncClaimMessageAndWelcome(channel, null, null);
+
+  if (typeof channel.setTopic === "function" && channel.topic) {
+    const baseTopic = channel.topic.split("| Claimed by:")[0].trim();
+    await channel.setTopic(baseTopic.slice(0, 1024)).catch(() => null);
+  }
 
   const auditEmbed = new EmbedBuilder()
     .setTitle("🔓 Ticket Unclaimed")
