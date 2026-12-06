@@ -65,16 +65,20 @@ function resolveGuildStaffRoleIds(guildId, ticketType = "support") {
   return [...roleIds];
 }
 
+// Strict Admin+ check: only Server Owner, Administrator/ManageGuild/ManageChannels, or adminRoleIds
+// Managers (managerRoleIds) are NOT Admin+ and cannot unclaim others' tickets.
 async function isTicketAdminActor(guild, actor) {
   if (!guild || !actor) return false;
+  const actorId = typeof actor === "string" ? actor : actor.id;
+  if (!actorId) return false;
 
   const member =
-    guild.members.cache.get(actor.id) ||
-    (await guild.members.fetch(actor.id).catch(() => null));
+    guild.members.cache.get(actorId) ||
+    (await guild.members.fetch(actorId).catch(() => null));
   if (!member) return false;
 
   if (
-    guild.ownerId === actor.id ||
+    guild.ownerId === actorId ||
     member.permissions?.has(PermissionFlagsBits.Administrator) ||
     member.permissions?.has(PermissionFlagsBits.ManageGuild) ||
     member.permissions?.has(PermissionFlagsBits.ManageChannels)
@@ -83,10 +87,9 @@ async function isTicketAdminActor(guild, actor) {
   }
 
   const cfg = getSafeGuildConfig(guild.id);
-  const adminRoleIds = new Set([
-    ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
-    ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : [])
-  ]);
+  const adminRoleIds = new Set(
+    Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []
+  );
 
   return member.roles?.cache?.some((r) => adminRoleIds.has(r.id)) || false;
 }
@@ -115,6 +118,7 @@ async function applyClaimPermissions({ channel, guild, openerId, claimerId, tick
       .catch(() => null)
   ];
 
+  // Staff & Manager roles become view-only; only Admin+ roles keep SendMessages
   for (const roleId of staffRoleIds) {
     if (!guild.roles.cache.has(roleId)) continue;
     const isAdminRole = adminRoleIds.has(roleId);
@@ -150,6 +154,27 @@ async function applyClaimPermissions({ channel, guild, openerId, claimerId, tick
           .catch(() => null)
       );
     }
+  }
+
+  // Lock any previous individual member overwrites (e.g. a previous claimer or speaker)
+  // so anyone below Admin+ becomes view-only once another person claims the ticket
+  for (const [id, overwrite] of channel.permissionOverwrites.cache) {
+    if (overwrite.type !== 1) continue;
+    if (id === channel.client?.user?.id || id === claimerId || id === openerId) continue;
+
+    const isAdminMember = await isTicketAdminActor(guild, id);
+    tasks.push(
+      channel.permissionOverwrites
+        .edit(id, {
+          ViewChannel: true,
+          SendMessages: isAdminMember,
+          ReadMessageHistory: true,
+          CreatePublicThreads: false,
+          CreatePrivateThreads: false,
+          SendMessagesInThreads: isAdminMember
+        })
+        .catch(() => null)
+    );
   }
 
   if (openerId) {
@@ -253,7 +278,7 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
   if (!isClaimer && !isAdmin) {
     return {
       ok: false,
-      error: `❌ Only the ticket claimer (<@${existing.claimedById}>) or an admin can change who can speak.`
+      error: `❌ Only the ticket claimer (<@${existing.claimedById}>) or an Admin+ can change who can speak.`
     };
   }
 
@@ -354,7 +379,6 @@ async function syncClaimMessageAndWelcome(channel, claimedById, claimedByTag = n
 
   const editTasks = [];
 
-  // 1. Update the Claim / Unclaim button row so everyone sees who claimed it
   const claimMsg = recent.find(
     (m) =>
       m.author?.id === channel.client.user.id &&
@@ -373,7 +397,6 @@ async function syncClaimMessageAndWelcome(channel, claimedById, claimedByTag = n
     );
   }
 
-  // 2. Update the main Ticket welcome embed so the claimer is clearly shown at the top
   const welcomeMsg = recent.find(
     (m) =>
       m.author?.id === channel.client.user.id &&
@@ -415,7 +438,7 @@ async function claimTicket({ channel, guild, user }) {
   if (existing.claimedById && existing.claimedById !== user.id) {
     return {
       ok: false,
-      error: `❌ This ticket is already claimed by <@${existing.claimedById}>. Only they (or an administrator) can unclaim it.`
+      error: `❌ This ticket is already claimed by <@${existing.claimedById}>. Only they (or an Admin+) can unclaim it.`
     };
   }
 
@@ -453,7 +476,7 @@ async function claimTicket({ channel, guild, user }) {
     .setColor(0x23a559)
     .setDescription(
       `This ticket has been claimed by ${user}.\n` +
-        `🔒 Only ${user} and ${openerId ? `<@${openerId}>` : "the ticket opener"} can write here now. Other staff are view-only unless added with \`?speak @user\`.`
+        `🔒 Only ${user}, ${openerId ? `<@${openerId}>` : "the ticket opener"}, and Admin+ can write here now. Other staff/managers are view-only unless added with \`?speak @user\`.`
     )
     .setFooter({ text: BOT_NAME })
     .setTimestamp();
@@ -491,13 +514,27 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
   }
 
   const previousClaimerId = existing.claimedById;
-  const isAdmin = await isTicketAdminActor(targetGuild, user);
+  const isSelf = previousClaimerId === user.id;
+  const actorIsAdmin = await isTicketAdminActor(targetGuild, user);
+  const previousClaimerIsAdmin = await isTicketAdminActor(targetGuild, previousClaimerId);
 
-  if (previousClaimerId !== user.id && !isAdmin && !force) {
-    return {
-      ok: false,
-      error: `❌ Only <@${previousClaimerId}> or an admin can unclaim this ticket.`
-    };
+  // Rules:
+  // - Anyone can unclaim their own ticket
+  // - Admin+ can unclaim tickets claimed by anyone below Admin+
+  // - Staff & Managers (below Admin+) CANNOT unclaim someone else's ticket, especially an Admin+'s ticket
+  if (!force && !isSelf) {
+    if (previousClaimerIsAdmin && !actorIsAdmin) {
+      return {
+        ok: false,
+        error: `❌ This ticket is claimed by Admin+ (<@${previousClaimerId}>) and cannot be unclaimed by roles below Admin.`
+      };
+    }
+    if (!actorIsAdmin) {
+      return {
+        ok: false,
+        error: `❌ Only <@${previousClaimerId}> or an Admin+ can unclaim this ticket.`
+      };
+    }
   }
 
   existing.claimedById = null;
