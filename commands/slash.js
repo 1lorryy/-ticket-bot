@@ -234,15 +234,24 @@ async function handleSlashCommand(interaction) {
         ephemeral: true
       });
     }
+    await interaction.deferReply().catch(() => null);
     const res = await claimTicket({ channel, guild, user });
-    if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
+    if (!res.ok) {
+      if (interaction.deferred || interaction.replied) {
+        return interaction.followUp({ content: res.error, ephemeral: true }).catch(() => null);
+      }
+      return interaction.reply({ content: res.error, ephemeral: true }).catch(() => null);
+    }
 
     await sendSlashAuditLog(
       guild,
       "🙋 Ticket Claimed",
       `Ticket ${channel} claimed by ${user} (\`${user.id}\`).`
     );
-    return interaction.reply({ embeds: [res.embed] });
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply({ embeds: [res.embed] }).catch(() => null);
+    }
+    return interaction.reply({ embeds: [res.embed] }).catch(() => null);
   }
 
   if (cmd === "unclaim") {
@@ -252,15 +261,24 @@ async function handleSlashCommand(interaction) {
         ephemeral: true
       });
     }
+    await interaction.deferReply().catch(() => null);
     const res = await unclaimTicket({ channel, guild, user });
-    if (!res.ok) return interaction.reply({ content: res.error, ephemeral: true });
+    if (!res.ok) {
+      if (interaction.deferred || interaction.replied) {
+        return interaction.followUp({ content: res.error, ephemeral: true }).catch(() => null);
+      }
+      return interaction.reply({ content: res.error, ephemeral: true }).catch(() => null);
+    }
 
     await sendSlashAuditLog(
       guild,
       "🔓 Ticket Unclaimed",
       `Ticket ${channel} unclaimed by ${user} (\`${user.id}\`).`
     );
-    return interaction.reply({ content: res.content });
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply({ content: res.content }).catch(() => null);
+    }
+    return interaction.reply({ content: res.content }).catch(() => null);
   }
 
   if (cmd === "speak" || cmd === "unspeak") {
