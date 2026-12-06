@@ -30,6 +30,20 @@ function deleteAfter(msg, delayMs = 5000) {
   if (typeof timer.unref === "function") timer.unref();
 }
 
+async function resolveTargetUser(message, client, rawArg) {
+  if (message.mentions?.users?.first()) {
+    return message.mentions.users.first();
+  }
+  const cleanId = rawArg?.replace(/[<@!>]/g, "").trim();
+  if (!cleanId || !/^\d{17,20}$/.test(cleanId)) return null;
+
+  return (
+    client.users.cache.get(cleanId) ||
+    message.guild?.members?.cache?.get(cleanId)?.user ||
+    (await client.users.fetch(cleanId).catch(() => null))
+  );
+}
+
 async function sendPrefixAuditLog(guild, title, description, fields = []) {
   if (!guild) return;
   const cfg = getGuildConfig(guild.id);
@@ -95,10 +109,7 @@ async function handlePrefixCommand(message, client) {
     if (!canManageTicketMembers(member, channel)) {
       return message.reply("❌ Only staff members can add users to tickets.");
     }
-    const rawTarget = args[0]?.replace(/[<@!>]/g, "");
-    const targetUser =
-      message.mentions.users.first() ||
-      (rawTarget ? await client.users.fetch(rawTarget).catch(() => null) : null);
+    const targetUser = await resolveTargetUser(message, client, args[0]);
 
     if (!targetUser) {
       return message.reply(
@@ -210,10 +221,7 @@ async function handlePrefixCommand(message, client) {
   }
 
   if (cmd === "speak" || cmd === "unspeak") {
-    const rawTarget = args[0]?.replace(/[<@!>]/g, "");
-    const targetUser =
-      message.mentions.users.first() ||
-      (rawTarget ? await client.users.fetch(rawTarget).catch(() => null) : null);
+    const targetUser = await resolveTargetUser(message, client, args[0]);
 
     if (!targetUser) {
       return message.reply(
