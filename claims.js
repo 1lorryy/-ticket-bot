@@ -65,24 +65,23 @@ function resolveGuildStaffRoleIds(guildId, ticketType = "support") {
   return [...roleIds];
 }
 
-// Strict Admin+ check: only Server Owner, Administrator/ManageGuild/ManageChannels, or adminRoleIds
-// Managers (managerRoleIds) are NOT Admin+ and cannot unclaim others' tickets.
-async function isTicketAdminActor(guild, actor) {
+// Strict Admin+ check: ONLY Server Owner, Administrator permission, or configured adminRoleIds.
+// Managers and regular staff are NOT Admin+ and cannot unclaim others' tickets.
+async function isTicketAdminActor(guild, actor, forceFetch = false) {
   if (!guild || !actor) return false;
   const actorId = typeof actor === "string" ? actor : actor.id;
   if (!actorId) return false;
 
-  const member =
-    guild.members.cache.get(actorId) ||
-    (await guild.members.fetch(actorId).catch(() => null));
+  if (guild.ownerId === actorId) return true;
+
+  const member = forceFetch
+    ? await guild.members.fetch({ user: actorId, force: true }).catch(() => null)
+    : guild.members.cache.get(actorId) ||
+      (await guild.members.fetch(actorId).catch(() => null));
+
   if (!member) return false;
 
-  if (
-    guild.ownerId === actorId ||
-    member.permissions?.has(PermissionFlagsBits.Administrator) ||
-    member.permissions?.has(PermissionFlagsBits.ManageGuild) ||
-    member.permissions?.has(PermissionFlagsBits.ManageChannels)
-  ) {
+  if (member.permissions?.has(PermissionFlagsBits.Administrator)) {
     return true;
   }
 
@@ -91,6 +90,7 @@ async function isTicketAdminActor(guild, actor) {
     Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []
   );
 
+  if (adminRoleIds.size === 0) return false;
   return member.roles?.cache?.some((r) => adminRoleIds.has(r.id)) || false;
 }
 
@@ -273,7 +273,7 @@ async function setTicketSpeaker({ channel, guild, actor, targetUser, allowSpeak 
   }
 
   const isClaimer = existing.claimedById === actor.id;
-  const isAdmin = await isTicketAdminActor(targetGuild, actor);
+  const isAdmin = await isTicketAdminActor(targetGuild, actor, true);
 
   if (!isClaimer && !isAdmin) {
     return {
@@ -427,10 +427,11 @@ async function syncClaimMessageAndWelcome(channel, claimedById, claimedByTag = n
 }
 
 async function claimTicket({ channel, guild, user }) {
+  const targetGuild = guild || channel?.guild;
   const openerId = ticketStore.tickets[channel.id]?.openerId || resolveOpenerId(channel);
   const existing = ticketStore.tickets[channel.id] || {
     channelId: channel.id,
-    guildId: guild.id,
+    guildId: targetGuild?.id,
     openerId,
     createdAt: channel.createdTimestamp || Date.now()
   };
@@ -444,7 +445,7 @@ async function claimTicket({ channel, guild, user }) {
 
   const claimerTag = user.username || user.tag || "Staff";
 
-  existing.guildId = guild.id;
+  existing.guildId = targetGuild?.id;
   existing.openerId = openerId;
   existing.claimedById = user.id;
   existing.claimedByTag = claimerTag;
@@ -455,7 +456,7 @@ async function claimTicket({ channel, guild, user }) {
 
   await applyClaimPermissions({
     channel,
-    guild,
+    guild: targetGuild,
     openerId,
     claimerId: user.id,
     ticketType: existing.type || (isClaimTicket(channel) ? "claim" : "support")
@@ -496,7 +497,7 @@ async function claimTicket({ channel, guild, user }) {
     .setFooter({ text: `${BOT_NAME} • Audit Log` })
     .setTimestamp();
 
-  await sendClaimAuditLog(guild, auditEmbed);
+  await sendClaimAuditLog(targetGuild, auditEmbed);
 
   return { ok: true, embed: claimEmbed };
 }
@@ -515,26 +516,27 @@ async function unclaimTicket({ channel, guild, user, force = false }) {
 
   const previousClaimerId = existing.claimedById;
   const isSelf = previousClaimerId === user.id;
-  const actorIsAdmin = await isTicketAdminActor(targetGuild, user);
-  const previousClaimerIsAdmin = await isTicketAdminActor(targetGuild, previousClaimerId);
 
-  // Rules:
+  const [actorIsAdmin, previousClaimerIsAdmin] = await Promise.all([
+    isTicketAdminActor(targetGuild, user, true),
+    isSelf ? Promise.resolve(false) : isTicketAdminActor(targetGuild, previousClaimerId, true)
+  ]);
+
+  // Strict hierarchy:
   // - Anyone can unclaim their own ticket
-  // - Admin+ can unclaim tickets claimed by anyone below Admin+
-  // - Staff & Managers (below Admin+) CANNOT unclaim someone else's ticket, especially an Admin+'s ticket
-  if (!force && !isSelf) {
-    if (previousClaimerIsAdmin && !actorIsAdmin) {
+  // - Admin+ can unclaim tickets claimed by anyone else (staff, manager, or another admin)
+  // - Non-admins (staff & managers) CANNOT unclaim someone else's ticket
+  if (!force && !isSelf && !actorIsAdmin) {
+    if (previousClaimerIsAdmin) {
       return {
         ok: false,
         error: `❌ This ticket is claimed by Admin+ (<@${previousClaimerId}>) and cannot be unclaimed by roles below Admin.`
       };
     }
-    if (!actorIsAdmin) {
-      return {
-        ok: false,
-        error: `❌ Only <@${previousClaimerId}> or an Admin+ can unclaim this ticket.`
-      };
-    }
+    return {
+      ok: false,
+      error: `❌ Only <@${previousClaimerId}> or an Admin+ can unclaim this ticket.`
+    };
   }
 
   existing.claimedById = null;
