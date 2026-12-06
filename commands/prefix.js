@@ -115,7 +115,10 @@ async function handlePrefixCommand(message, client) {
         .edit(targetUser.id, {
           ViewChannel: true,
           SendMessages: false,
-          ReadMessageHistory: true
+          ReadMessageHistory: true,
+          CreatePublicThreads: false,
+          CreatePrivateThreads: false,
+          SendMessagesInThreads: false
         })
         .catch(() => null);
 
@@ -193,11 +196,6 @@ async function handlePrefixCommand(message, client) {
     const res = await claimTicket({ channel, guild, user: author });
     if (!res.ok) return message.reply(res.error);
 
-    await sendPrefixAuditLog(
-      guild,
-      "🙋 Ticket Claimed",
-      `Ticket ${channel} claimed by ${author} (\`${author.id}\`).`
-    );
     return message.reply({ embeds: [res.embed] });
   }
 
@@ -208,11 +206,6 @@ async function handlePrefixCommand(message, client) {
     const res = await unclaimTicket({ channel, guild, user: author });
     if (!res.ok) return message.reply(res.error);
 
-    await sendPrefixAuditLog(
-      guild,
-      "🔓 Ticket Unclaimed",
-      `Ticket ${channel} unclaimed by ${author} (\`${author.id}\`).`
-    );
     return message.reply(res.content);
   }
 
