@@ -229,7 +229,6 @@ async function resolveValidCategoryId(guild, categoryId) {
 async function createTicketChannel({ guild, user, type }) {
   if (!guild || !user) return null;
 
-  // Ensure opener is cached in the guild so user permission overwrite never fails
   await guild.members.fetch(user.id).catch(() => null);
 
   const {
@@ -269,7 +268,13 @@ async function createTicketChannel({ guild, user, type }) {
   const permissionOverwrites = [
     {
       id: guild.id,
-      deny: [PermissionFlagsBits.ViewChannel]
+      deny: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads,
+        PermissionFlagsBits.SendMessagesInThreads
+      ]
     },
     {
       id: user.id,
@@ -279,6 +284,10 @@ async function createTicketChannel({ guild, user, type }) {
         PermissionFlagsBits.ReadMessageHistory,
         PermissionFlagsBits.AttachFiles,
         PermissionFlagsBits.EmbedLinks
+      ],
+      deny: [
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads
       ]
     }
   ];
@@ -295,6 +304,10 @@ async function createTicketChannel({ guild, user, type }) {
         PermissionFlagsBits.SendMessages,
         PermissionFlagsBits.ReadMessageHistory,
         PermissionFlagsBits.ManageMessages
+      ],
+      deny: [
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads
       ]
     });
   }
@@ -309,6 +322,10 @@ async function createTicketChannel({ guild, user, type }) {
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.SendMessages,
         PermissionFlagsBits.ReadMessageHistory
+      ],
+      deny: [
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads
       ]
     });
   }
@@ -327,6 +344,10 @@ async function createTicketChannel({ guild, user, type }) {
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.SendMessages,
         PermissionFlagsBits.ReadMessageHistory
+      ],
+      deny: [
+        PermissionFlagsBits.CreatePublicThreads,
+        PermissionFlagsBits.CreatePrivateThreads
       ]
     });
   }
@@ -368,6 +389,10 @@ async function createTicketChannel({ guild, user, type }) {
       `Thank you for contacting **${displayLabel}**.\n` +
         `In the meantime, please share all relevant details so our team can assist you.\n\n` +
         `Staff can close this ticket anytime with \`${prefix}close [reason]\`, \`/close\`, or the buttons below.`
+    )
+    .addFields(
+      { name: "🙋 Claimed By", value: "*Unclaimed*", inline: true },
+      { name: "🔒 Chat Mode", value: "All Ticket Staff", inline: true }
     )
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Ticket System` })
     .setTimestamp();
