@@ -84,16 +84,16 @@ const slashCommands = [
     .setDescription("Claim the current ticket"),
   new SlashCommandBuilder()
     .setName("unclaim")
-    .setDescription("Unclaim the current ticket (only works for the claimer)"),
+    .setDescription("Unclaim your ticket (or any ticket if you are Admin+)"),
   new SlashCommandBuilder()
     .setName("speak")
-    .setDescription("Allow a user to write in a claimed ticket (claimer only)")
+    .setDescription("Allow a user to write in a claimed ticket (claimer or Admin+)")
     .addUserOption((opt) =>
       opt.setName("user").setDescription("User to grant speaking permission").setRequired(true)
     ),
   new SlashCommandBuilder()
     .setName("unspeak")
-    .setDescription("Set a user back to view-only in a claimed ticket (claimer only)")
+    .setDescription("Set a user back to view-only in a claimed ticket (claimer or Admin+)")
     .addUserOption((opt) =>
       opt.setName("user").setDescription("User to restrict to view-only").setRequired(true)
     )
@@ -155,7 +155,10 @@ async function handleSlashCommand(interaction) {
         .edit(targetUser.id, {
           ViewChannel: true,
           SendMessages: false,
-          ReadMessageHistory: true
+          ReadMessageHistory: true,
+          CreatePublicThreads: false,
+          CreatePrivateThreads: false,
+          SendMessagesInThreads: false
         })
         .catch(() => null);
 
@@ -243,11 +246,6 @@ async function handleSlashCommand(interaction) {
       return interaction.reply({ content: res.error, ephemeral: true }).catch(() => null);
     }
 
-    await sendSlashAuditLog(
-      guild,
-      "🙋 Ticket Claimed",
-      `Ticket ${channel} claimed by ${user} (\`${user.id}\`).`
-    );
     if (interaction.deferred || interaction.replied) {
       return interaction.editReply({ embeds: [res.embed] }).catch(() => null);
     }
@@ -270,11 +268,6 @@ async function handleSlashCommand(interaction) {
       return interaction.reply({ content: res.error, ephemeral: true }).catch(() => null);
     }
 
-    await sendSlashAuditLog(
-      guild,
-      "🔓 Ticket Unclaimed",
-      `Ticket ${channel} unclaimed by ${user} (\`${user.id}\`).`
-    );
     if (interaction.deferred || interaction.replied) {
       return interaction.editReply({ content: res.content }).catch(() => null);
     }
