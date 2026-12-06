@@ -12,6 +12,7 @@ const {
   saveTickets
 } = require("./config");
 const {
+  PRIMARY_GUILD_ID,
   getGuildConfig,
   resolveCategoryForGuild,
   persistStoreSafely
@@ -19,17 +20,34 @@ const {
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
+function isPrimaryGuildId(guildId) {
+  return Boolean(guildId && PRIMARY_GUILD_ID && String(guildId) === String(PRIMARY_GUILD_ID));
+}
+
+function hasAdminOrManagePerms(member) {
+  if (!member?.permissions) return false;
+  return (
+    member.guild?.ownerId === member.id ||
+    member.permissions.has(PermissionFlagsBits.Administrator) ||
+    member.permissions.has(PermissionFlagsBits.ManageGuild) ||
+    member.permissions.has(PermissionFlagsBits.ManageChannels)
+  );
+}
+
 function getGuildRoleSets(guildId) {
   const cfg = guildId ? getGuildConfig(guildId) : null;
+  const isPrimary = isPrimaryGuildId(guildId);
 
   const staffRoleIds = new Set(
     [
       cfg?.staffRoleId,
       ...(Array.isArray(cfg?.staffRoleIds) ? cfg.staffRoleIds : []),
       ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
-      STAFF_ROLE_ID,
-      ...(Array.isArray(STAFF_ROLE_IDS) ? STAFF_ROLE_IDS : [])
-    ].filter(Boolean)
+      ...(isPrimary && STAFF_ROLE_ID ? [STAFF_ROLE_ID] : []),
+      ...(isPrimary && Array.isArray(STAFF_ROLE_IDS) ? STAFF_ROLE_IDS : [])
+    ]
+      .map((id) => (typeof id === "string" ? id.trim() : ""))
+      .filter((id) => /^\d{17,20}$/.test(id))
   );
 
   const managerRoleIds = new Set(
@@ -38,12 +56,21 @@ function getGuildRoleSets(guildId) {
       cfg?.pingRoleId,
       ...(Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : []),
       ...(Array.isArray(cfg?.managerRoleIds) ? cfg.managerRoleIds : []),
-      TICKET_PING_ROLE_ID,
-      ...(Array.isArray(TICKET_MANAGER_ROLE_IDS) ? TICKET_MANAGER_ROLE_IDS : [])
-    ].filter(Boolean)
+      ...(isPrimary && TICKET_PING_ROLE_ID ? [TICKET_PING_ROLE_ID] : []),
+      ...(isPrimary && Array.isArray(TICKET_MANAGER_ROLE_IDS)
+        ? TICKET_MANAGER_ROLE_IDS
+        : [])
+    ]
+      .map((id) => (typeof id === "string" ? id.trim() : ""))
+      .filter((id) => /^\d{17,20}$/.test(id))
   );
 
-  const hosterRoleId = cfg?.hosterRoleId || HOSTER_ROLE_ID || null;
+  const rawHosterId =
+    cfg?.hosterRoleId || (isPrimary ? HOSTER_ROLE_ID : null) || null;
+  const hosterRoleId =
+    rawHosterId && /^\d{17,20}$/.test(String(rawHosterId).trim())
+      ? String(rawHosterId).trim()
+      : null;
 
   return {
     cfg,
@@ -54,8 +81,10 @@ function getGuildRoleSets(guildId) {
 }
 
 function getGuildAllowedCategoryIds(guild) {
-  if (!guild) return ALLOWED_CATEGORY_IDS || [];
+  if (!guild) return isPrimaryGuildId(null) ? ALLOWED_CATEGORY_IDS || [] : [];
   const cfg = getGuildConfig(guild.id);
+  const isPrimary = isPrimaryGuildId(guild.id);
+
   const resolved = [
     cfg?.categories?.support,
     cfg?.categories?.claim,
@@ -63,21 +92,27 @@ function getGuildAllowedCategoryIds(guild) {
     resolveCategoryForGuild(guild, "support"),
     resolveCategoryForGuild(guild, "claim"),
     resolveCategoryForGuild(guild, "purchases"),
-    ...(Array.isArray(ALLOWED_CATEGORY_IDS) ? ALLOWED_CATEGORY_IDS : [])
-  ].filter(Boolean);
+    ...(isPrimary && Array.isArray(ALLOWED_CATEGORY_IDS) ? ALLOWED_CATEGORY_IDS : [])
+  ]
+    .map((id) => (typeof id === "string" ? id.trim() : ""))
+    .filter((id) => /^\d{17,20}$/.test(id));
 
   return Array.from(new Set(resolved));
 }
 
 function getGuildClaimCategoryId(guild) {
-  if (!guild) return CLAIM_CATEGORY_ID || null;
+  if (!guild) return null;
   const cfg = getGuildConfig(guild.id);
-  return (
+  const isPrimary = isPrimaryGuildId(guild.id);
+  const candidate =
     cfg?.categories?.claim ||
     resolveCategoryForGuild(guild, "claim") ||
-    CLAIM_CATEGORY_ID ||
-    null
-  );
+    (isPrimary ? CLAIM_CATEGORY_ID : null) ||
+    null;
+
+  return candidate && /^\d{17,20}$/.test(String(candidate).trim())
+    ? String(candidate).trim()
+    : null;
 }
 
 function isTicketChannel(channel) {
@@ -120,7 +155,7 @@ function isHosterForClaimTicket(member, channel) {
 
 function isTicketStaff(member, channel = null) {
   if (!member) return false;
-  if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+  if (hasAdminOrManagePerms(member)) return true;
 
   const guildId = channel?.guild?.id || member.guild?.id;
   const { staffRoleIds } = getGuildRoleSets(guildId);
@@ -138,7 +173,7 @@ function isTicketStaff(member, channel = null) {
 
 function canManageTicketMembers(member, channel = null) {
   if (!member) return false;
-  if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+  if (hasAdminOrManagePerms(member)) return true;
 
   const guildId = channel?.guild?.id || member.guild?.id;
   const { managerRoleIds } = getGuildRoleSets(guildId);
@@ -180,12 +215,17 @@ async function addUserToTicket({ channel, guild, targetUser, addedBy }) {
     return { ok: false, error: "❌ Missing ticket channel or target user." };
   }
 
+  await targetGuild.members.fetch(targetUser.id).catch(() => null);
+
   await channel.permissionOverwrites.edit(targetUser.id, {
     ViewChannel: true,
     SendMessages: true,
     ReadMessageHistory: true,
     AttachFiles: true,
-    EmbedLinks: true
+    EmbedLinks: true,
+    CreatePublicThreads: false,
+    CreatePrivateThreads: false,
+    SendMessagesInThreads: true
   });
 
   if (ticketStore.tickets?.[channel.id]) {
