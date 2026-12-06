@@ -257,13 +257,12 @@ client.on("interactionCreate", async (interaction) => {
             ephemeral: true
           });
         }
-        await interaction.deferReply();
+        await interaction.deferUpdate().catch(() => null);
         const res = await claimTicket({ channel, guild, user });
         if (!res.ok) {
-          await interaction.deleteReply().catch(() => null);
-          return interaction.followUp({ content: res.error, ephemeral: true });
+          return interaction.followUp({ content: res.error, ephemeral: true }).catch(() => null);
         }
-        return interaction.editReply({ embeds: [res.embed] });
+        return channel.send({ embeds: [res.embed] }).catch(() => null);
       }
 
       if (id === "tkt_unclaim") {
@@ -273,13 +272,12 @@ client.on("interactionCreate", async (interaction) => {
             ephemeral: true
           });
         }
-        await interaction.deferReply();
+        await interaction.deferUpdate().catch(() => null);
         const res = await unclaimTicket({ channel, guild, user });
         if (!res.ok) {
-          await interaction.deleteReply().catch(() => null);
-          return interaction.followUp({ content: res.error, ephemeral: true });
+          return interaction.followUp({ content: res.error, ephemeral: true }).catch(() => null);
         }
-        return interaction.editReply({ content: res.content });
+        return channel.send({ content: res.content }).catch(() => null);
       }
 
       const panelType = resolvePanelOpenType(id);
