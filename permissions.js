@@ -24,14 +24,19 @@ function isPrimaryGuildId(guildId) {
   return Boolean(guildId && PRIMARY_GUILD_ID && String(guildId) === String(PRIMARY_GUILD_ID));
 }
 
-function hasAdminOrManagePerms(member) {
-  if (!member?.permissions) return false;
-  return (
-    member.guild?.ownerId === member.id ||
-    member.permissions.has(PermissionFlagsBits.Administrator) ||
-    member.permissions.has(PermissionFlagsBits.ManageGuild) ||
-    member.permissions.has(PermissionFlagsBits.ManageChannels)
+function isAdminPlusMember(member, cfg = null) {
+  if (!member) return false;
+  if (member.guild?.ownerId === member.id) return true;
+  if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
+
+  const adminRoleIds = new Set(
+    (Array.isArray(cfg?.adminRoleIds) ? cfg.adminRoleIds : [])
+      .map((id) => (typeof id === "string" ? id.trim() : ""))
+      .filter((id) => /^\d{17,20}$/.test(id))
   );
+
+  if (adminRoleIds.size === 0) return false;
+  return member.roles?.cache?.some((r) => adminRoleIds.has(r.id)) || false;
 }
 
 function getGuildRoleSets(guildId) {
@@ -65,18 +70,22 @@ function getGuildRoleSets(guildId) {
       .filter((id) => /^\d{17,20}$/.test(id))
   );
 
-  const rawHosterId =
-    cfg?.hosterRoleId || (isPrimary ? HOSTER_ROLE_ID : null) || null;
-  const hosterRoleId =
-    rawHosterId && /^\d{17,20}$/.test(String(rawHosterId).trim())
-      ? String(rawHosterId).trim()
-      : null;
+  const hosterRoleIds = new Set(
+    [
+      cfg?.hosterRoleId,
+      ...(Array.isArray(cfg?.hosterRoleIds) ? cfg.hosterRoleIds : []),
+      ...(isPrimary && HOSTER_ROLE_ID ? [HOSTER_ROLE_ID] : [])
+    ]
+      .map((id) => (typeof id === "string" ? id.trim() : ""))
+      .filter((id) => /^\d{17,20}$/.test(id))
+  );
 
   return {
     cfg,
     staffRoleIds: [...staffRoleIds],
     managerRoleIds: [...managerRoleIds],
-    hosterRoleId
+    hosterRoleIds: [...hosterRoleIds],
+    hosterRoleId: [...hosterRoleIds][0] || null
   };
 }
 
@@ -147,18 +156,18 @@ function isClaimCategoryTicket(channel) {
 
 function isHosterForClaimTicket(member, channel) {
   if (!member || !channel) return false;
-  const { hosterRoleId } = getGuildRoleSets(channel.guild?.id);
-  if (!hosterRoleId) return false;
-  if (!member.roles?.cache?.has(hosterRoleId)) return false;
+  const { hosterRoleIds } = getGuildRoleSets(channel.guild?.id);
+  if (!hosterRoleIds.length) return false;
+  if (!member.roles?.cache?.some((r) => hosterRoleIds.includes(r.id))) return false;
   return isClaimCategoryTicket(channel);
 }
 
 function isTicketStaff(member, channel = null) {
   if (!member) return false;
-  if (hasAdminOrManagePerms(member)) return true;
-
   const guildId = channel?.guild?.id || member.guild?.id;
-  const { staffRoleIds } = getGuildRoleSets(guildId);
+  const { cfg, staffRoleIds } = getGuildRoleSets(guildId);
+
+  if (isAdminPlusMember(member, cfg)) return true;
 
   if (member.roles?.cache) {
     if (staffRoleIds.some((roleId) => member.roles.cache.has(roleId))) {
@@ -173,10 +182,10 @@ function isTicketStaff(member, channel = null) {
 
 function canManageTicketMembers(member, channel = null) {
   if (!member) return false;
-  if (hasAdminOrManagePerms(member)) return true;
-
   const guildId = channel?.guild?.id || member.guild?.id;
-  const { managerRoleIds } = getGuildRoleSets(guildId);
+  const { cfg, managerRoleIds } = getGuildRoleSets(guildId);
+
+  if (isAdminPlusMember(member, cfg)) return true;
 
   if (member.roles?.cache) {
     if (managerRoleIds.some((roleId) => member.roles.cache.has(roleId))) {
@@ -215,7 +224,9 @@ async function addUserToTicket({ channel, guild, targetUser, addedBy }) {
     return { ok: false, error: "❌ Missing ticket channel or target user." };
   }
 
-  await targetGuild.members.fetch(targetUser.id).catch(() => null);
+  if (!targetGuild.members.cache.has(targetUser.id)) {
+    await targetGuild.members.fetch(targetUser.id).catch(() => null);
+  }
 
   await channel.permissionOverwrites.edit(targetUser.id, {
     ViewChannel: true,
@@ -268,6 +279,7 @@ async function addUserToTicket({ channel, guild, targetUser, addedBy }) {
 }
 
 module.exports = {
+  isAdminPlusMember,
   isTicketChannel,
   isClaimCategoryTicket,
   isHosterForClaimTicket,
