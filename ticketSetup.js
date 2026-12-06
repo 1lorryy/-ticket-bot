@@ -70,7 +70,7 @@ async function sendConfigAuditLog(guild, cfg, actor, summaryText) {
 }
 
 function formatConfigEmbed(guild, cfg) {
-  const fmtChannel = (id) => (id ? `<#${id}>` : "*Not set (auto/optional)*");
+  const fmtChannel = (id) => (id ? `<#${id}>` : "*Not set*");
   const fmtRole = (id) => (id ? `<@&${id}>` : "*Not set*");
   const fmtRoles = (arr) =>
     Array.isArray(arr) && arr.length ? arr.map((id) => `<@&${id}>`).join(", ") : "*Not set*";
@@ -81,7 +81,7 @@ function formatConfigEmbed(guild, cfg) {
       ? cfg.panelButtons
           .map(
             (b) =>
-              `• **#${b.slot}** ${b.emoji || ""} **${b.label}** (\`${b.style}\`${b.isClaim ? ", Claim Vouch" : ""}) → ${fmtChannel(b.categoryId)}`
+              `• **Slot #${b.slot}:** ${b.emoji || ""} **${b.label}** (\`${b.style}\`${b.isClaim ? " • Claim/Vouch Check" : ""}) → Category: ${fmtChannel(b.categoryId)}`
           )
           .join("\n")
       : "*Default buttons*";
@@ -91,18 +91,17 @@ function formatConfigEmbed(guild, cfg) {
     .setColor(0x0093d5)
     .setDescription(
       "Saved automatically per server and preserved across restarts and redeploys.\n\n" +
-        `**Prefix:** \`${prefix}\`\n` +
-        `**Staff Roles:** ${fmtRoles(cfg.staffRoleIds)}\n` +
-        `**Admin Roles (Full Override):** ${fmtRoles(cfg.adminRoleIds)}\n` +
-        `**Ping Role:** ${fmtRole(cfg.pingRoleId)}\n` +
-        `**Hoster Role (Claims only):** ${fmtRole(cfg.hosterRoleId)}\n` +
-        `**Vouch Role:** ${fmtRole(cfg.vouchRoleId)}\n` +
-        `**Ticket / General Logs:** ${fmtChannel(cfg.logsChannelId)}\n` +
-        `**Vouch Logs:** ${fmtChannel(cfg.vouchLogChannelId)}\n` +
-        `**Mod / Audit Logs:** ${fmtChannel(cfg.modLogChannelId)}\n` +
-        `**Vouch Channel:** ${fmtChannel(cfg.vouchChannelId)}\n` +
-        `**Vouch Counter:** \`${cfg.vouchCount ?? 0}\` (last renamed at \`${cfg.lastRenamedVouchCount ?? 0}\`)\n\n` +
-        `**Panel Buttons (${cfg.panelButtons?.length || 0}/${MAX_PANEL_BUTTONS})**\n` +
+        `**1. Command Prefix:** \`${prefix}\`\n` +
+        `**2. Ticket Staff Roles (Can view/manage tickets & unclaim own):** ${fmtRoles(cfg.staffRoleIds)}\n` +
+        `**3. Admin+ Roles (Can unclaim ANY ticket & override chat):** ${fmtRoles(cfg.adminRoleIds)}\n` +
+        `**4. New Ticket Ping Role:** ${fmtRole(cfg.pingRoleId)}\n` +
+        `**5. Hoster Role (Claim tickets only):** ${fmtRole(cfg.hosterRoleId)}\n` +
+        `**6. Vouch Role:** ${fmtRole(cfg.vouchRoleId)}\n` +
+        `**7. Ticket / General Logs Channel:** ${fmtChannel(cfg.logsChannelId)}\n` +
+        `**8. Vouch Logs Channel:** ${fmtChannel(cfg.vouchLogChannelId)}\n` +
+        `**9. Mod / Config Audit Channel:** ${fmtChannel(cfg.modLogChannelId)}\n` +
+        `**10. Vouch Counter Channel:** ${fmtChannel(cfg.vouchChannelId)} (\`${cfg.vouchCount ?? 0}\` vouches)\n\n` +
+        `**11. Panel Buttons (${cfg.panelButtons?.length || 0}/${MAX_PANEL_BUTTONS})**\n` +
         `${buttonLines}`
     )
     .setFooter({ text: `${ACTIVE_BOT_NAME} • Isolated Per-Server Config` })
@@ -114,27 +113,27 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .setDescription("Configure roles, panel buttons, categories, vouches, and logs for this server")
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((sub) =>
-    sub.setName("view").setDescription("View current configuration for this server")
+    sub.setName("view").setDescription("View all current settings for this server")
   )
   .addSubcommand((sub) =>
     sub
       .setName("prefix")
-      .setDescription("Set the text command prefix for this server")
+      .setDescription("[Prefix] Change the text command prefix (default: ?)")
       .addStringOption((opt) =>
         opt
           .setName("value")
-          .setDescription("New prefix (1–6 characters, e.g. ? or !)")
+          .setDescription("New prefix (1–6 characters, no spaces, e.g. ? or !)")
           .setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("setbutton")
-      .setDescription("Add or edit a custom panel button & category (slots 1 to 5)")
+      .setDescription("[Panel Button] Create or edit a ticket button (Slot 1–5) & its category")
       .addIntegerOption((opt) =>
         opt
           .setName("slot")
-          .setDescription("Button position (1 to 5)")
+          .setDescription("Which button slot are you setting? (1 to 5)")
           .setMinValue(1)
           .setMaxValue(5)
           .setRequired(true)
@@ -142,26 +141,26 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
       .addStringOption((opt) =>
         opt
           .setName("label")
-          .setDescription("Button & ticket name (e.g. Support, Billing, Partner)")
+          .setDescription("Button text & ticket channel prefix (e.g. Support, Claim, Purchases)")
           .setRequired(true)
       )
       .addChannelOption((opt) =>
         opt
           .setName("category")
-          .setDescription("Discord category where tickets from this button open")
+          .setDescription("Which Discord Category should tickets from this button open inside?")
           .addChannelTypes(ChannelType.GuildCategory)
           .setRequired(false)
       )
       .addStringOption((opt) =>
         opt
           .setName("emoji")
-          .setDescription("Button emoji (e.g. 🛠️ or 💎)")
+          .setDescription("Emoji shown on the button (e.g. 🎫, 🏆, 🛒)")
           .setRequired(false)
       )
       .addStringOption((opt) =>
         opt
           .setName("color")
-          .setDescription("Button color")
+          .setDescription("Button color style")
           .setRequired(false)
           .addChoices(
             { name: "Blurple (Primary)", value: "Primary" },
@@ -173,24 +172,24 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
       .addStringOption((opt) =>
         opt
           .setName("description")
-          .setDescription("Short line shown on the panel embed for this button")
+          .setDescription("Short explanation shown on the ticket panel embed")
           .setRequired(false)
       )
       .addBooleanOption((opt) =>
         opt
           .setName("isclaim")
-          .setDescription("Enable prize claim vouch check & Hoster access for this button?")
+          .setDescription("Is this a Prize/Giveaway Claim button? (Enables vouch check & Hoster role)")
           .setRequired(false)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("removebutton")
-      .setDescription("Remove a button slot (1 to 5) from this server's ticket panel")
+      .setDescription("[Panel Button] Remove a button slot (1–5) from the ticket panel")
       .addIntegerOption((opt) =>
         opt
           .setName("slot")
-          .setDescription("Button slot number to remove (1 to 5)")
+          .setDescription("Which button slot (1 to 5) do you want to remove?")
           .setMinValue(1)
           .setMaxValue(5)
           .setRequired(true)
@@ -199,31 +198,31 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("resetpanel")
-      .setDescription("Reset panel title, description, and buttons back to default 3 categories")
+      .setDescription("[Panel Button] Reset panel title, description, and buttons back to default")
   )
   .addSubcommand((sub) =>
     sub
       .setName("paneltext")
-      .setDescription("Customize the ticket panel title and header description")
+      .setDescription("[Panel Text] Edit the main ticket panel title and header description")
       .addStringOption((opt) =>
-        opt.setName("title").setDescription("Panel embed title").setRequired(false)
+        opt.setName("title").setDescription("New panel title").setRequired(false)
       )
       .addStringOption((opt) =>
-        opt.setName("description").setDescription("Panel intro description").setRequired(false)
+        opt.setName("description").setDescription("New panel header description").setRequired(false)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("staff")
-      .setDescription("Add a staff role that can manage tickets")
+      .setDescription("[Role: Staff] Add a regular ticket staff role (can claim & unclaim own ticket)")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Staff role").setRequired(true)
+        opt.setName("role").setDescription("Role to add as ticket staff").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("removestaff")
-      .setDescription("Remove a role from ticket staff roles")
+      .setDescription("[Role: Staff] Remove a role from ticket staff")
       .addRoleOption((opt) =>
         opt.setName("role").setDescription("Staff role to remove").setRequired(true)
       )
@@ -231,39 +230,39 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("adminrole")
-      .setDescription("Add a ticket admin role (can use /speak, /unspeak & /unclaim on any ticket)")
+      .setDescription("[Role: Admin+] Add a Ticket Admin role (can unclaim ANY ticket; managers cannot)")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Admin role").setRequired(true)
+        opt.setName("role").setDescription("Role to grant Admin+ ticket override").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("removeadminrole")
-      .setDescription("Remove a role from ticket admin roles")
+      .setDescription("[Role: Admin+] Remove a role from Ticket Admin+")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Admin role to remove").setRequired(true)
+        opt.setName("role").setDescription("Admin+ role to remove").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("pingrole")
-      .setDescription("Set the role pinged when new tickets open")
+      .setDescription("[Role: Ping] Choose which role gets pinged when a new ticket opens")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Ping role").setRequired(true)
+        opt.setName("role").setDescription("Role to ping on new tickets").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("hoster")
-      .setDescription("Set the Hoster role (only gets access to Claim tickets)")
+      .setDescription("[Role: Hoster] Choose the Hoster role (only gets access to Claim tickets)")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Hoster role").setRequired(true)
+        opt.setName("role").setDescription("Hoster role for claim tickets").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
     sub
       .setName("vouchrole")
-      .setDescription("Set an optional role for vouch/verifier permissions")
+      .setDescription("[Role: Vouch] Choose an optional role for vouch/verifier permissions")
       .addRoleOption((opt) =>
         opt.setName("role").setDescription("Vouch role").setRequired(true)
       )
@@ -271,11 +270,11 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("logs")
-      .setDescription("Set the ticket / general logs channel")
+      .setDescription("[Channel: Ticket Logs] Where ticket open/claim/unclaim/close logs are sent")
       .addChannelOption((opt) =>
         opt
           .setName("channel")
-          .setDescription("Logs text channel")
+          .setDescription("Ticket & general logs channel")
           .addChannelTypes(ChannelType.GuildText)
           .setRequired(true)
       )
@@ -283,11 +282,11 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("vouchlog")
-      .setDescription("Set the vouch audit log channel")
+      .setDescription("[Channel: Vouch Logs] Where vouch audit logs are sent")
       .addChannelOption((opt) =>
         opt
           .setName("channel")
-          .setDescription("Vouch log text channel")
+          .setDescription("Vouch log channel")
           .addChannelTypes(ChannelType.GuildText)
           .setRequired(true)
       )
@@ -295,11 +294,11 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("modlog")
-      .setDescription("Set the moderation / config audit log channel")
+      .setDescription("[Channel: Mod/Config Logs] Where setup & moderation audit logs are sent")
       .addChannelOption((opt) =>
         opt
           .setName("channel")
-          .setDescription("Mod log text channel")
+          .setDescription("Mod/config audit log channel")
           .addChannelTypes(ChannelType.GuildText)
           .setRequired(true)
       )
@@ -307,11 +306,11 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("category")
-      .setDescription("Set the category for a default ticket type")
+      .setDescription("[Category] Set which category opens for Support, Claims, or Purchases")
       .addStringOption((opt) =>
         opt
           .setName("type")
-          .setDescription("Ticket type")
+          .setDescription("Which ticket type are you setting a category for?")
           .setRequired(true)
           .addChoices(
             { name: "Support", value: "support" },
@@ -322,7 +321,7 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
       .addChannelOption((opt) =>
         opt
           .setName("category")
-          .setDescription("Target category")
+          .setDescription("Target Discord category")
           .addChannelTypes(ChannelType.GuildCategory)
           .setRequired(true)
       )
@@ -330,11 +329,11 @@ const ticketSetupSlashCommand = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("vouch")
-      .setDescription("Set vouch channel and optional starting vouch count")
+      .setDescription("[Vouch Counter] Set the vouch channel & starting count")
       .addChannelOption((opt) =>
         opt
           .setName("channel")
-          .setDescription("Vouch text channel")
+          .setDescription("Channel where members post vouches")
           .addChannelTypes(ChannelType.GuildText)
           .setRequired(true)
       )
@@ -457,7 +456,7 @@ async function handleTicketSetupSlash(interaction) {
     const updated = addGuildStaffRole(guild.id, role.id);
     await sendConfigAuditLog(guild, updated, user, `Added staff role ${role} (\`${role.id}\`).`);
     return interaction.reply({
-      content: `✅ Added ${role} to ticket staff roles.`,
+      content: `✅ Added ${role} to ticket staff roles (can claim & unclaim their own ticket).`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -477,9 +476,9 @@ async function handleTicketSetupSlash(interaction) {
   if (sub === "adminrole") {
     const role = interaction.options.getRole("role", true);
     const updated = addGuildAdminRole(guild.id, role.id);
-    await sendConfigAuditLog(guild, updated, user, `Added ticket admin role ${role} (\`${role.id}\`).`);
+    await sendConfigAuditLog(guild, updated, user, `Added Admin+ ticket role ${role} (\`${role.id}\`).`);
     return interaction.reply({
-      content: `✅ Added ${role} as a ticket admin role (full speaker & unclaim override).`,
+      content: `✅ Added ${role} as a **Ticket Admin+** role (can unclaim any ticket & manage speakers; managers cannot).`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -488,9 +487,9 @@ async function handleTicketSetupSlash(interaction) {
   if (sub === "removeadminrole") {
     const role = interaction.options.getRole("role", true);
     const updated = removeGuildAdminRole(guild.id, role.id);
-    await sendConfigAuditLog(guild, updated, user, `Removed ticket admin role ${role} (\`${role.id}\`).`);
+    await sendConfigAuditLog(guild, updated, user, `Removed Admin+ ticket role ${role} (\`${role.id}\`).`);
     return interaction.reply({
-      content: `✅ Removed ${role} from ticket admin roles.`,
+      content: `✅ Removed ${role} from Ticket Admin+ roles.`,
       embeds: [formatConfigEmbed(guild, updated)],
       ephemeral: true
     });
@@ -648,7 +647,6 @@ async function handleTicketSetupPrefix(message, args) {
   }
 
   if (sub === "setbutton" || sub === "button") {
-    // Usage: ?tsetup setbutton <1-5> <label> [categoryId] [emoji] [Primary|Success|Secondary|Danger] [description...]
     const slot = parseInt(args[1], 10);
     const label = args[2];
     if (!slot || slot < 1 || slot > 5 || !label) {
@@ -736,7 +734,7 @@ async function handleTicketSetupPrefix(message, args) {
     const updated = addGuildStaffRole(guild.id, role.id);
     await sendConfigAuditLog(guild, updated, author, `Added staff role ${role} (\`${role.id}\`).`);
     await message.reply({
-      content: `✅ Added ${role} as ticket staff.`,
+      content: `✅ Added ${role} as ticket staff (can claim & unclaim their own ticket).`,
       embeds: [formatConfigEmbed(guild, updated)]
     });
     return true;
@@ -764,9 +762,9 @@ async function handleTicketSetupPrefix(message, args) {
       return true;
     }
     const updated = addGuildAdminRole(guild.id, role.id);
-    await sendConfigAuditLog(guild, updated, author, `Added ticket admin role ${role} (\`${role.id}\`).`);
+    await sendConfigAuditLog(guild, updated, author, `Added Admin+ ticket role ${role} (\`${role.id}\`).`);
     await message.reply({
-      content: `✅ Added ${role} as a ticket admin role (full speaker & unclaim override).`,
+      content: `✅ Added ${role} as a **Ticket Admin+** role (can unclaim any ticket & manage speakers; managers cannot).`,
       embeds: [formatConfigEmbed(guild, updated)]
     });
     return true;
@@ -779,9 +777,9 @@ async function handleTicketSetupPrefix(message, args) {
       return true;
     }
     const updated = removeGuildAdminRole(guild.id, role.id);
-    await sendConfigAuditLog(guild, updated, author, `Removed ticket admin role ${role} (\`${role.id}\`).`);
+    await sendConfigAuditLog(guild, updated, author, `Removed Admin+ ticket role ${role} (\`${role.id}\`).`);
     await message.reply({
-      content: `✅ Removed ${role} from ticket admin roles.`,
+      content: `✅ Removed ${role} from Ticket Admin+ roles.`,
       embeds: [formatConfigEmbed(guild, updated)]
     });
     return true;
@@ -918,7 +916,7 @@ async function handleTicketSetupPrefix(message, args) {
   }
 
   await message.reply(
-    `ℹ️ Commands: \`${p}tsetup view\`, \`${p}tsetup setbutton <1-5> <Label> [categoryId] [emoji] [color] [desc]\`, \`${p}tsetup removebutton <1-5>\`, \`${p}tsetup resetpanel\`, \`${p}tsetup prefix <val>\`, \`${p}tsetup staff @Role\`, \`${p}tsetup removestaff @Role\`, \`${p}tsetup adminrole @Role\`, \`${p}tsetup removeadminrole @Role\`, \`${p}tsetup pingrole @Role\`, \`${p}tsetup hoster @Role\`, \`${p}tsetup logs [#channel]\`, \`${p}tsetup vouch [#channel] [count]\``
+    `ℹ️ Run \`${p}tsetup view\` to see all current settings and subcommands.`
   );
   return true;
 }
