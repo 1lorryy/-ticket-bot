@@ -22,6 +22,7 @@ const {
 } = require("./claims");
 const { closeTicketChannel } = require("./transcript");
 const { createTicketChannel } = require("./panel");
+const { handleTicketSetupComponent } = require("./ticketSetup");
 const { slashCommands, handleSlashCommand } = require("./commands/slash");
 const { handlePrefixCommand } = require("./commands/prefix");
 const { handleCommandsButton } = require("./commands/tcommands");
@@ -124,7 +125,7 @@ client.on("guildCreate", async (guild) => {
       .setDescription(
         `**${ACTIVE_BOT_NAME}** is ready and using isolated per-server settings.\n` +
           `• **Default Prefix:** \`${cfg.prefix}\`\n` +
-          `• Use \`/ticketsetup\` or \`${cfg.prefix}tsetup\` to configure roles, panel buttons, categories, vouches, and logs.\n` +
+          `• Use \`/ticketsetup panel\` or \`${cfg.prefix}tsetup panel\` to open the interactive setup menu.\n` +
           `• Use \`/tcommands\` or \`${cfg.prefix}tcommands\` to browse all commands.`
       )
       .setFooter({ text: ACTIVE_BOT_NAME })
@@ -149,6 +150,10 @@ client.on("interactionCreate", async (interaction) => {
 
     if (interaction.isChatInputCommand()) {
       return await handleSlashCommand(interaction);
+    }
+
+    if (await handleTicketSetupComponent(interaction)) {
+      return;
     }
 
     if (interaction.isButton()) {
