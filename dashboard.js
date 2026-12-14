@@ -119,15 +119,25 @@ function startDashboard(client) {
     res.redirect(`https://discord.com/api/oauth2/authorize?${params.toString()}`);
   });
 
-  app.get("/auth/callback", async (req, res) => {
+app.get("/auth/callback", async (req, res) => {
     const code = req.query.code;
     if (!code) return res.redirect("/");
 
+    if (!CLIENT_ID || !CLIENT_SECRET) {
+      return res
+        .status(500)
+        .send("Missing CLIENT_ID or DISCORD_CLIENT_SECRET in Railway variables.");
+    }
+
     try {
       const redirectUri = `${getBaseUrl(req)}/auth/callback`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+
       const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        signal: controller.signal,
         body: new URLSearchParams({
           client_id: CLIENT_ID,
           client_secret: CLIENT_SECRET,
@@ -136,9 +146,16 @@ function startDashboard(client) {
           redirect_uri: redirectUri
         })
       });
-      const tokenData = await tokenRes.json();
-      if (!tokenData.access_token) {
-        return res.status(401).send("Discord OAuth failed. Check Redirect URI & Client Secret.");
+      clearTimeout(timeout);
+
+      const tokenData = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok || !tokenData.access_token) {
+        console.error("❌ Discord token exchange failed:", tokenRes.status, tokenData);
+        return res
+          .status(401)
+          .send(
+            `Discord OAuth failed (${tokenRes.status}). Check DISCORD_CLIENT_SECRET and Redirect URI: ${redirectUri}`
+          );
       }
 
       const [userRes, guildsRes] = await Promise.all([
@@ -152,6 +169,11 @@ function startDashboard(client) {
 
       const user = await userRes.json();
       const guilds = await guildsRes.json();
+
+      if (!userRes.ok || !guildsRes.ok || !user?.id) {
+        console.error("❌ Discord user/guilds fetch failed:", userRes.status, guildsRes.status);
+        return res.status(502).send("Failed to fetch Discord profile or server list.");
+      }
 
       const manageableGuilds = Array.isArray(guilds)
         ? guilds
@@ -181,7 +203,7 @@ function startDashboard(client) {
       res.redirect("/dashboard");
     } catch (err) {
       console.error("❌ Dashboard OAuth callback error:", err);
-      res.status(500).send("Authentication error.");
+      res.status(500).send("Authentication error during Discord callback.");
     }
   });
 
