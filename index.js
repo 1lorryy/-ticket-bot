@@ -27,6 +27,7 @@ const { slashCommands, handleSlashCommand } = require("./commands/slash");
 const { handlePrefixCommand } = require("./commands/prefix");
 const { handleCommandsButton } = require("./commands/tcommands");
 const { handleVouchMessage } = require("./vouchCounter");
+const { startDashboard } = require("./dashboard");
 
 const ACTIVE_BOT_NAME = BOT_NAME || process.env.BOT_NAME || "World Health Organisation";
 
@@ -97,6 +98,7 @@ client.once("clientReady", async () => {
     getGuildConfig(guild.id);
   }
   persistStoreSafely();
+  startDashboard(client);
 
   await registerSlashCommands();
 });
