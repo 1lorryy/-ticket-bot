@@ -7,8 +7,9 @@
     "start": "node index.js",
     "check": "node -c index.js && node -c config.js && node -c guildConfig.js && node -c botInfo.js && node -c claims.js"
   },
-  "dependencies": {
-    "discord.js": "^14.16.3"
+"dependencies": {
+    "discord.js": "^14.16.3",
+    "express": "^4.21.2"
   },
   "engines": {
     "node": ">=18.17.0"
